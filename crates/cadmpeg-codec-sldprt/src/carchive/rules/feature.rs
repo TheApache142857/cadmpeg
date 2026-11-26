@@ -3226,11 +3226,17 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moFtrFolder_c")?;
     r.expect_zeros(12, "cut list 12 zero")?;
     let bodies = r.ptr(Some(SUOBLIST))?;
-    let mut tail = vec![1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 2, 0, 0, 0];
-    tail.extend_from_slice(&[0; 23]);
-    tail.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    let tail = |r: &Reader<'_>, last: u8| {
+        let mut tail = vec![1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, last, 0, 0, 0];
+        tail.extend_from_slice(&[0; 23]);
+        tail.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+        r.eq(r.p, &tail).then_some(tail.len())
+    };
     let mut items = Vec::new();
-    while !r.eq(r.p, &tail) {
+    let length = loop {
+        if let Some(length) = tail(r, 2).or_else(|| tail(r, 3)) {
+            break length;
+        }
         let mut k = None;
         for q in r.p..r.p + 80 {
             if isclass(r, q, &["moCompFeature_c", "moCompSolidBody_c"])? {
@@ -3247,8 +3253,8 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
         }
         r.p = k;
         items.push(r.ptr(None)?);
-    }
-    r.skip(tail.len());
+    };
+    r.skip(length);
     Ok(V::map([
         ("n", n),
         ("bodies", V::from(bodies)),
