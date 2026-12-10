@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bands between two circles on NURBS surfaces of revolution about Z, with
-//! one turn in `u`, with expectations from geometry.
+//! Bands between two circles, and a region between a circle and an apex, on
+//! NURBS surfaces of revolution about Z with one turn in `u`, with
+//! expectations from geometry.
 
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
@@ -194,5 +195,36 @@ fn a_band_with_a_hole_measures_the_area_around_it() {
     );
     let area = TAU * radius * height - radius * span * (levels[1] - levels[0]);
     assert_measured(face.measures().area(), area, radius * height);
+    assert_eq!(*face.orientation().consistent(), Some(true));
+}
+
+#[test]
+fn a_nurbs_cone_closed_at_its_apex_measures_its_lateral_area() {
+    let (radius, height) = (10.0, 20.0);
+    let mut builder = Builder::new();
+    let surface = revolved(
+        &mut builder,
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        &[(0.0, 0.0, 1.0), (radius, height, 1.0)],
+    );
+    let vertex = builder.vertex([radius, 0.0, height]);
+    let rim = builder.circle(
+        [0.0, 0.0, height],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        radius,
+        &vertex,
+    );
+    builder.face(
+        &surface,
+        Sense::Forward,
+        &[vec![(rim, Sense::Reversed)]],
+        true,
+    );
+    let report = measure(&builder.finish(BodyKind::Sheet), &faces());
+    let face = only_face(&report);
+    let slant = radius.hypot(height);
+    assert_measured(face.measures().area(), PI * radius * slant, radius * height);
     assert_eq!(*face.orientation().consistent(), Some(true));
 }

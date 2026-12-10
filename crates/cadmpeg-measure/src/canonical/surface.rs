@@ -259,26 +259,46 @@ impl<'ir> NurbsChart<'ir> {
     /// collapses: along such a side the surface is one point and `u` is not
     /// defined.
     pub(crate) fn collapsed_v_sides(&self) -> Vec<Point3> {
-        let (columns, rows) = (self.surface.u_count(), self.surface.v_count());
         let mut points = Vec::new();
-        let Some(last) = rows.checked_sub(1) else {
+        let Some(last) = self.surface.v_count().checked_sub(1) else {
             return points;
         };
         for side in [0, last] {
-            let Some(first) = self.surface.pole(0, side) else {
-                continue;
-            };
-            let first = self.placement.point(first.get());
-            let collapsed = (1..columns).all(|column| {
-                self.surface.pole(column, side).is_some_and(|pole| {
-                    self.placement.point(pole.get()).distance(first) <= self.collapse_tolerance
-                })
-            });
-            if collapsed && !points.contains(&first) {
-                points.push(first);
+            if let Some(point) = self.collapsed_v_side(side) {
+                if !points.contains(&point) {
+                    points.push(point);
+                }
             }
         }
         points
+    }
+
+    /// The model point to which the `v` side `side` of the pole grid
+    /// collapses within the chart's collapse tolerance, if it does.
+    fn collapsed_v_side(&self, side: usize) -> Option<Point3> {
+        let first = self.placement.point(self.surface.pole(0, side)?.get());
+        (1..self.surface.u_count())
+            .all(|column| {
+                self.surface.pole(column, side).is_some_and(|pole| {
+                    self.placement.point(pole.get()).distance(first) <= self.collapse_tolerance
+                })
+            })
+            .then_some(first)
+    }
+
+    /// The apex of a chart periodic in `u` only whose pole grid collapses on
+    /// exactly one `v` side: the `v` of that side and its point.
+    pub(crate) fn apex(&self) -> Option<(f64, Point3)> {
+        if self.periods[0].is_none() || self.periods[1].is_some() {
+            return None;
+        }
+        let last = self.surface.v_count().checked_sub(1)?;
+        let sides = [(0, self.domain[1][0]), (last, self.domain[1][1])]
+            .map(|(side, v)| self.collapsed_v_side(side).map(|point| (v, point)));
+        match sides {
+            [Some(apex), None] | [None, Some(apex)] => Some(apex),
+            _ => None,
+        }
     }
 
     pub(crate) fn closed_domain(&self, tolerance: f64) -> bool {
@@ -1074,14 +1094,16 @@ impl Chart<'_> {
 }
 
 impl Chart<'_> {
-    /// The cone apex: its `v` and its model point. `None` on other charts
-    /// and on a cone of zero half-angle.
+    /// The cone apex: its `v` and its model point, on a cone or on a NURBS
+    /// chart closed at an apex. `None` on other charts and on a cone of zero
+    /// half-angle.
     pub(crate) fn apex(&self) -> Option<(f64, Point3)> {
         match self {
             Self::Cone(cone) if cone.tau != 0.0 => {
                 let v = -cone.rho0 / cone.tau;
                 Some((v, offset(cone.origin, cone.axis.scale(cone.h * v))))
             }
+            Self::Nurbs(nurbs) => nurbs.apex(),
             _ => None,
         }
     }
@@ -1126,12 +1148,11 @@ impl Chart<'_> {
     /// closed chart, and the points to which a whole `v` side of a NURBS
     /// pole grid collapses within the chart's collapse tolerance.
     pub(crate) fn singular_points(&self) -> impl Iterator<Item = Point3> {
-        let collapsed = match self {
-            Self::Nurbs(nurbs) => nurbs.collapsed_v_sides(),
-            _ => Vec::new(),
+        let (apex, collapsed) = match self {
+            Self::Nurbs(nurbs) => (None, nurbs.collapsed_v_sides()),
+            _ => (self.apex(), Vec::new()),
         };
-        self.apex()
-            .map(|(_, apex)| apex)
+        apex.map(|(_, apex)| apex)
             .into_iter()
             .chain(self.poles().into_iter().flatten().map(|(_, pole)| pole))
             .chain(collapsed)
@@ -1298,6 +1319,83 @@ fn cone_is_circular(cone: &ConeChart) -> bool {
 mod tests {
     use super::{Chart, ConeChart, CylinderChart, PlaneChart, SphereChart, TorusChart};
     use cadmpeg_ir::math::{Point3, Vector3};
+
+    /// The apex of the chart of a NURBS surface whose `u` rows are the rows
+    /// of a rational unit circle scaled by each profile radius at its `z`,
+    /// with `u` and `v` swapped when `swap` holds.
+    fn revolved_apex(profile: &[(f64, f64)], swap: bool) -> Option<(f64, Point3)> {
+        use crate::canonical::placement::Placement;
+        use crate::test_support::builders::Builder;
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::topology::{BodyKind, Sense};
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let circle = [
+            (1.0, 0.0, 1.0),
+            (1.0, 1.0, h),
+            (0.0, 1.0, 1.0),
+            (-1.0, 1.0, h),
+            (-1.0, 0.0, 1.0),
+            (-1.0, -1.0, h),
+            (0.0, -1.0, 1.0),
+            (1.0, -1.0, h),
+            (1.0, 0.0, 1.0),
+        ];
+        let turn = (
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0],
+        );
+        let index = |index: usize| cadmpeg_core::convert::f64_from_index(index).expect("index");
+        let mut knots = vec![0.0];
+        knots.extend((0..profile.len()).map(index));
+        knots.push(index(profile.len() - 1));
+        let line = (1, knots);
+        let pole =
+            |(x, y, w): (f64, f64, f64), (radius, z): (f64, f64)| ([radius * x, radius * y, z], w);
+        let mut builder = Builder::new();
+        let surface = if swap {
+            let rows: Vec<_> = profile
+                .iter()
+                .map(|at| circle.iter().map(|c| pole(*c, *at)).collect())
+                .collect();
+            builder.nurbs(line, turn, &rows)
+        } else {
+            let rows: Vec<_> = circle
+                .iter()
+                .map(|c| profile.iter().map(|at| pole(*c, *at)).collect())
+                .collect();
+            builder.nurbs(turn, line, &rows)
+        };
+        builder.face(&surface, Sense::Forward, &[], false);
+        let ir = builder.finish(BodyKind::Sheet);
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+            &ir.geometry.surfaces[0].geometry
+        else {
+            panic!("a NURBS surface");
+        };
+        Chart::Nurbs(super::NurbsChart::new(surface, Placement::identity()).expect("chart")).apex()
+    }
+
+    #[test]
+    fn a_nurbs_cone_has_its_apex_at_its_collapsed_side() {
+        let (v, point) = revolved_apex(&[(0.0, 0.0), (10.0, 20.0)], false).expect("apex");
+        assert_eq!(v, 0.0);
+        assert_eq!(point, Point3::new(0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_nurbs_cylinder_has_no_apex() {
+        assert!(revolved_apex(&[(10.0, 0.0), (10.0, 20.0)], false).is_none());
+    }
+
+    #[test]
+    fn a_nurbs_spindle_collapsed_on_both_sides_has_no_apex() {
+        assert!(revolved_apex(&[(0.0, 0.0), (10.0, 10.0), (0.0, 20.0)], false).is_none());
+    }
+
+    #[test]
+    fn a_nurbs_chart_periodic_in_v_has_no_apex() {
+        assert!(revolved_apex(&[(0.0, 0.0), (10.0, 20.0)], true).is_none());
+    }
 
     fn x() -> Vector3 {
         Vector3::new(1.0, 0.0, 0.0)
