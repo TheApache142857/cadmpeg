@@ -320,6 +320,7 @@ mod losses;
 mod patches;
 mod physics;
 mod scene;
+mod sphere_meridians;
 mod subsets;
 mod textures;
 mod usdc;

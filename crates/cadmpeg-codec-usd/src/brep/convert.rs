@@ -484,7 +484,7 @@ fn exact_points(
                 curve,
                 range,
                 oriented.orientation,
-                &identity,
+                (&identity, None),
                 tolerance,
             )?;
             let start = *traced.points.first()?;
@@ -606,6 +606,98 @@ fn add_turns(turns: &mut Turns, shifts: &[(usize, f64)]) {
             Some((_, turn)) => turn[0] += shift,
             None => turns.push((*oriented, [*shift, 0.0])),
         }
+    }
+}
+
+/// The `u` half of a face on a sphere whose one loop is a great circle
+/// through both poles, on the side of the loop where the face lies, or
+/// `None` for any other face. The loop is such a circle when the control
+/// points of its edge curves lie within the B-rep tolerance of one plane
+/// through the axis, on both sides of the axis. Seen from the side toward
+/// the outward normal of the face, the face is to the left of the loop.
+fn meridian_half(
+    brep: &Brep,
+    face: usize,
+    surface: &AnalyticSurface,
+    converted: &Brep,
+) -> Option<[f64; 2]> {
+    if surface.kind != SurfaceKind::Sphere || surface.params.first().is_none_or(|r| *r <= 0.0) {
+        return None;
+    }
+    let record = brep.faces.get(face)?;
+    let [loop_index] = record.loops.as_slice() else {
+        return None;
+    };
+    let loop_ = brep.loops.get(*loop_index)?;
+    let (origin, x_axis, y_axis, z_axis) = axes(&surface.frame);
+    let mut points = Vec::new();
+    for index in &loop_.oriented_edges {
+        let oriented = brep.oriented_edges.get(*index)?;
+        let curve = converted.nurbs_curves.get(oriented.edge)?;
+        let start = points.len();
+        points.extend(curve.points.iter().map(|point| {
+            let d = sub(*point, origin);
+            [dot(d, x_axis), dot(d, y_axis), dot(d, z_axis)]
+        }));
+        if !oriented.orientation {
+            points[start..].reverse();
+        }
+    }
+    let tolerance = brep.tolerance;
+    let farthest = points.iter().max_by(|a, b| {
+        a[0].portable_hypot(a[1])
+            .total_cmp(&b[0].portable_hypot(b[1]))
+    })?;
+    if farthest[0].portable_hypot(farthest[1]) <= tolerance {
+        return None;
+    }
+    let angle = farthest[1].portable_atan2(farthest[0]);
+    let (sin, cos) = angle.portable_sin_cos();
+    let mut sides = [false; 2];
+    let mut plane = Vec::with_capacity(points.len());
+    for [x, y, z] in &points {
+        if (y * cos - x * sin).abs() > tolerance {
+            return None;
+        }
+        let along = x * cos + y * sin;
+        if along > tolerance {
+            sides[0] = true;
+        } else if along < -tolerance {
+            sides[1] = true;
+        }
+        plane.push([along, *z]);
+    }
+    if sides != [true, true] {
+        return None;
+    }
+    let winding: f64 = plane
+        .iter()
+        .zip(plane.iter().cycle().skip(1))
+        .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+        .sum();
+    if winding == 0.0 {
+        return None;
+    }
+    let pi = std::f64::consts::PI;
+    Some(if (winding > 0.0) == record.same_sense {
+        [angle - pi, angle]
+    } else {
+        [angle, angle + pi]
+    })
+}
+
+/// `u` moved by whole turns into `half`, or, from the other half, to the
+/// nearer end of `half`.
+fn into_half(u: f64, half: Option<[f64; 2]>) -> f64 {
+    let Some([low, high]) = half else {
+        return u;
+    };
+    let tau = std::f64::consts::TAU;
+    let wrapped = low + (u - low).rem_euclid(tau);
+    if wrapped - high > low + tau - wrapped {
+        wrapped - tau
+    } else {
+        wrapped
     }
 }
 
@@ -788,16 +880,25 @@ fn extruded(
     }
 }
 
+/// The parameter box of a face and how its pcurves reach it: the
+/// [`Turns`] of its exact pcurves, and the [`meridian_half`] into which
+/// each `u` of its pcurves moves.
+struct FaceBox {
+    range: ParamBox,
+    turns: Turns,
+    half: Option<[f64; 2]>,
+}
+
 /// The parameter box of `face` on `surface`, from its pcurves when every
 /// oriented edge has one, and otherwise from the surface's natural range and
-/// the edge curves, with the [`Turns`] of its exact pcurves.
+/// the edge curves.
 fn face_box(
     brep: &Brep,
     face: usize,
     surface: &AnalyticSurface,
     converted: &Brep,
     tolerance: f64,
-) -> Result<(ParamBox, Turns), String> {
+) -> Result<FaceBox, String> {
     let (origin, x_axis, y_axis, z_axis) = axes(&surface.frame);
     let points = edge_points(brep, face, &converted.nurbs_curves);
     let projected = |direction: V3| {
@@ -807,17 +908,18 @@ fn face_box(
                 .map(|point| dot(sub(*point, origin), direction)),
         )
     };
-    let (pcurves, mut turns, whole) = match exact_points(brep, face, surface, converted, tolerance)
-    {
-        Some(exact) => {
-            let listed = brep.faces.get(face).map(|face| face.loops.len());
-            let whole = (listed == Some(exact.loops.len()))
-                .then(|| one_turn(surface, &exact.loops))
-                .flatten();
-            (Some(exact.points), exact.turns, whole)
-        }
-        None => (pcurve_points(brep, face), Vec::new(), None),
-    };
+    let (pcurves, mut turns, whole, half) =
+        match exact_points(brep, face, surface, converted, tolerance) {
+            Some(exact) => {
+                let listed = brep.faces.get(face).map(|face| face.loops.len());
+                let whole = (listed == Some(exact.loops.len()))
+                    .then(|| one_turn(surface, &exact.loops))
+                    .flatten();
+                let half = meridian_half(brep, face, surface, converted);
+                (Some(exact.points), exact.turns, whole, half)
+            }
+            None => (pcurve_points(brep, face), Vec::new(), None, None),
+        };
     let u_domain = whole.as_ref().map(|whole| whole.domain);
     add_turns(
         &mut turns,
@@ -842,11 +944,14 @@ fn face_box(
                 .or_else(|| projected(z_axis))
                 .ok_or_else(missing)?,
         ],
-        SurfaceKind::Sphere => {
-            let mut v_range = from_pcurves(1).unwrap_or(latitude);
-            v_range = [v_range[0].max(latitude[0]), v_range[1].min(latitude[1])];
-            [from_pcurves(0).unwrap_or(full), v_range]
-        }
+        SurfaceKind::Sphere => match half {
+            Some(half) => [half, latitude],
+            None => {
+                let mut v_range = from_pcurves(1).unwrap_or(latitude);
+                v_range = [v_range[0].max(latitude[0]), v_range[1].min(latitude[1])];
+                [from_pcurves(0).unwrap_or(full), v_range]
+            }
+        },
         SurfaceKind::Torus => [
             u_domain.or_else(|| from_pcurves(0)).unwrap_or(full),
             from_pcurves(1).unwrap_or(full),
@@ -890,7 +995,11 @@ fn face_box(
             ]
         }
     };
-    Ok((parameter_box, turns))
+    Ok(FaceBox {
+        range: parameter_box,
+        turns,
+        half,
+    })
 }
 
 /// The parameter domain of a NURBS profile curve.
@@ -906,16 +1015,21 @@ fn profile_domain(brep: &Brep, profile: Reference) -> Option<[f64; 2]> {
 }
 
 /// The NURBS surface of `face`, whose carrier is `surface`, over its
-/// parameter box, with the [`Turns`] of its pcurves.
+/// parameter box, with the [`Turns`] of its pcurves and the
+/// [`meridian_half`] of their `u`.
 fn analytic_surface(
     brep: &Brep,
     face: usize,
     surface: &AnalyticSurface,
     converted: &Brep,
     tolerance: f64,
-) -> Result<(Surface, Turns), String> {
+) -> Result<(Surface, Turns, Option<[f64; 2]>), String> {
     let (origin, x_axis, y_axis, z_axis) = axes(&surface.frame);
-    let ([u_range, v_range], turns) = face_box(brep, face, surface, converted, tolerance)?;
+    let FaceBox {
+        range: [u_range, v_range],
+        turns,
+        half,
+    } = face_box(brep, face, surface, converted, tolerance)?;
     let param = |index: usize| {
         surface.params.get(index).copied().ok_or_else(|| {
             format!(
@@ -1023,7 +1137,7 @@ fn analytic_surface(
             }
         }
     };
-    Ok((nurbs, turns))
+    Ok((nurbs, turns, half))
 }
 
 /// `record` as a curve of the NURBS helpers.
@@ -1380,14 +1494,15 @@ fn along_samples(samples: &[[f64; 2]], fraction: f64) -> Option<[f64; 2]> {
 /// The pcurve of an oriented edge on an analytic surface of revolution: the
 /// inverse image of its edge curve, traced within `tolerance`. Each angle
 /// is on the branch of [`angle_branches`] from the record pcurve `guide`,
-/// and the angle at a point on the axis is the guide's.
+/// and the angle at a point on the axis is the guide's. With a `half`, each
+/// `u` then moves into it by [`into_half`].
 fn projected_pcurve(
     surface: &AnalyticSurface,
     guide: &NurbsCurveRecord<2>,
     curve: &NurbsCurveRecord<3>,
     range: [f64; 2],
     forward: bool,
-    maps: &[ParamMap; 2],
+    (maps, half): (&[ParamMap; 2], Option<[f64; 2]>),
     tolerance: f64,
 ) -> Option<NurbsCurveRecord<2>> {
     let guide_domain = [
@@ -1416,7 +1531,7 @@ fn projected_pcurve(
         } else {
             along_samples(&branches, fraction)?
         };
-        inverse(surface, point, near).map(|uv| mapped_point(uv, maps))
+        inverse(surface, point, near).map(|[u, v]| mapped_point([into_half(u, half), v], maps))
     };
     traced(&image, 0.0, 1.0, tolerance)
 }
@@ -1970,8 +2085,9 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     let tolerance = trace_tolerance(&out);
     let mut maps = Vec::new();
     let mut turns = vec![[0.0; 2]; brep.oriented_edges.len()];
+    let mut halves = vec![None; brep.faces.len()];
     for (index, face) in brep.faces.iter().enumerate() {
-        let (surface, joined) = match face.surface {
+        let (surface, joined, half) = match face.surface {
             (Catalog::Nurbs, surface) => (
                 Surface {
                     record: brep
@@ -1982,6 +2098,7 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
                     maps: [ParamMap::Identity, ParamMap::Identity],
                 },
                 Vec::new(),
+                None,
             ),
             (Catalog::Analytic, surface) => {
                 let record = brep
@@ -1996,6 +2113,7 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
                 *slot = shift;
             }
         }
+        halves[index] = half;
         if !surface.record.points.iter().all(|point| finite(*point)) {
             return Err(format!("the surface of face {index} is not finite"));
         }
@@ -2025,8 +2143,18 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             return Err(format!("edge {index} has no curve"));
         }
     }
-    let pcurve =
-        |index: usize| oriented_pcurve(brep, &out, &maps, &turns, tolerance, index, owners[index]?);
+    let pcurve = |index: usize| {
+        let face = owners[index]?;
+        oriented_pcurve(
+            brep,
+            &out,
+            &maps,
+            (&turns, halves[face]),
+            tolerance,
+            index,
+            face,
+        )
+    };
     // The pcurves of one body are a small batch, so they start on the
     // workers at once.
     let Ordered { serial, parallel } = Schedule {
@@ -2263,7 +2391,7 @@ fn oriented_pcurve(
     brep: &Brep,
     out: &Brep,
     maps: &[((Catalog, usize), [ParamMap; 2])],
-    turns: &[[f64; 2]],
+    (turns, half): (&[[f64; 2]], Option<[f64; 2]>),
     tolerance: f64,
     index: usize,
     face: usize,
@@ -2318,7 +2446,7 @@ fn oriented_pcurve(
             edge_curve,
             range,
             oriented.orientation,
-            surface_maps,
+            (surface_maps, half),
             tolerance,
         ),
         None if plane => mapped_pcurve(&curve, surface_maps, tolerance),

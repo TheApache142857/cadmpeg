@@ -467,7 +467,7 @@ fn a_record_pcurve_with_a_stray_end_point_keeps_its_projection_on_one_branch() {
         &edge,
         [0.0, 1.0],
         true,
-        &identity,
+        (&identity, None),
         1e-9,
     )
     .expect("pcurve");
