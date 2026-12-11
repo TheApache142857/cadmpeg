@@ -686,8 +686,8 @@ fn meridian_half(
     })
 }
 
-/// `u` moved by whole turns into `half`, or, from the other half, to the
-/// nearer end of `half`.
+/// `u` moved by whole turns into `half`, or, when it lies on the other half
+/// turn, by the whole turns that put it nearest `half`.
 fn into_half(u: f64, half: Option<[f64; 2]>) -> f64 {
     let Some([low, high]) = half else {
         return u;

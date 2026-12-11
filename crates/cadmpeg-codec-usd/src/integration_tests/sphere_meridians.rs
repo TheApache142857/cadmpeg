@@ -308,7 +308,8 @@ fn a_reversed_coedge_on_a_meridian_loop_bounds_the_other_half() {
 }
 
 /// A lune between the meridians `u = 0` and `u = π/2`: up `u = π/2`, down
-/// `u = 0`. Its area is `πR²` and its box is the quadrant `x, y >= 0`.
+/// `u = 0`. Its area is `πR²`, and its box holds the quadrant of the sphere
+/// at `x, y >= 0` and lies there.
 #[test]
 fn a_lune_on_two_meridians_a_quarter_turn_apart_keeps_its_range() {
     let up = Arc {
@@ -338,12 +339,17 @@ fn a_lune_on_two_meridians_a_quarter_turn_apart_keeps_its_range() {
     );
     let (area, bbox) = read_back(&ir);
     assert_area(area, PI * RADIUS * RADIUS);
-    let quadrant = [[0.0, 0.0, -RADIUS], [RADIUS, RADIUS, RADIUS]];
-    assert_box(bbox, quadrant, quadrant);
+    let reach = 2.0 * RADIUS;
+    assert_box(
+        bbox,
+        [[0.0, 0.0, -RADIUS], [RADIUS, RADIUS, RADIUS]],
+        [[0.0, 0.0, -reach], [reach, reach, reach]],
+    );
 }
 
 /// A cap about `+X` of half angle `α`, bounded by a circle that passes no
-/// pole. Its area is `2πR²(1 - cos α)` and it lies at `x >= R cos α`.
+/// pole. Its area is `2πR²(1 - cos α)`, and its box holds the cap and lies
+/// at `x >= 0`.
 #[test]
 fn a_cap_bounded_by_a_circle_off_the_poles_keeps_its_range() {
     let alpha: f64 = 0.6;
@@ -380,6 +386,6 @@ fn a_cap_bounded_by_a_circle_off_the_poles_keeps_its_range() {
     assert_box(
         bbox,
         [[RADIUS * cos, -rim, -rim], [RADIUS, rim, rim]],
-        [[0.0, -RADIUS, -RADIUS], [RADIUS, RADIUS, RADIUS]],
+        [[0.0, -2.0 * RADIUS, -2.0 * RADIUS], [2.0 * RADIUS; 3]],
     );
 }
