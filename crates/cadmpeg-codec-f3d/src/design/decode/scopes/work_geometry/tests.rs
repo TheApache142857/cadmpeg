@@ -16,21 +16,27 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
     const CARRIER: u32 = 24;
     const CONSTRUCTION: u32 = 81;
     const EPS: f64 = 1.0e-12;
+    const V6_RUN: Option<(usize, usize, usize)> = Some((223, 227, 314));
+    const V16_RUN: Option<(usize, usize, usize)> = Some((285, 289, 377));
     let matrix: [[f64; 4]; 4] = [
         [0.0, -1.0, 0.0, 1.5],
         [1.0, 0.0, 0.0, -2.0],
         [0.0, 0.0, 1.0, 0.25],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    for (scope_length, carrier_length, construction_reference, suffix, version, admitted) in [
-        (315, 369, 45, &[0, 0, 0, 0][..], 6, true),
-        (398, 391, 45, &[0, 0, 0, 0][..], 6, true),
-        (403, 412, 46, &[0, 0, 1, 0][..], 8, true),
-        (355, 388, 49, &[0; 9][..], 16, true),
-        (355, 399, 49, &[0; 9][..], 16, true),
-        (403, 410, 49, &[0; 9][..], 16, true),
-        (403, 421, 49, &[0; 9][..], 16, true),
-        (403, 432, 49, &[0; 9][..], 16, false),
+    for (scope_length, carrier_length, construction_reference, suffix, version, run, admitted) in [
+        (315, 369, 45, &[0, 0, 0, 0][..], 6, None, true),
+        (398, 391, 45, &[0, 0, 0, 0][..], 6, None, true),
+        (289, 325, 45, &[0, 0, 0, 0][..], 6, V6_RUN, true),
+        (289, 336, 45, &[0, 0, 0, 0][..], 6, V6_RUN, true),
+        (332, 347, 45, &[0, 0, 0, 0][..], 6, V6_RUN, true),
+        (332, 358, 45, &[0, 0, 0, 0][..], 6, V6_RUN, false),
+        (403, 412, 46, &[0, 0, 1, 0][..], 8, None, true),
+        (355, 388, 49, &[0; 9][..], 16, V16_RUN, true),
+        (355, 399, 49, &[0; 9][..], 16, V16_RUN, true),
+        (403, 410, 49, &[0; 9][..], 16, V16_RUN, true),
+        (403, 421, 49, &[0; 9][..], 16, V16_RUN, true),
+        (403, 432, 49, &[0; 9][..], 16, V16_RUN, false),
     ] {
         for (source_kind, label) in [
             ("JointOrigin", None),
@@ -99,11 +105,15 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
                 bytes[at] = 1;
                 bytes[at + 1..at + 5].copy_from_slice(&record_index.to_le_bytes());
             }
-            let inputs = u32::try_from(carrier_length.saturating_sub(377) / 11).unwrap();
-            let input_at = |input: u32| start + 289 + 11 * usize::try_from(input).unwrap();
+            let (count_at, first_at, base) = run.unwrap_or((0, 0, carrier_length));
+            let inputs = u32::try_from((carrier_length - base) / 11).unwrap();
+            let input_at = |input: u32| start + first_at + 11 * usize::try_from(input).unwrap();
             if version == 16 {
                 bytes[start + 48] = 1;
-                bytes[start + 285..start + 289].copy_from_slice(&inputs.to_le_bytes());
+            }
+            if run.is_some() {
+                bytes[start + count_at..start + count_at + 4]
+                    .copy_from_slice(&inputs.to_le_bytes());
                 for input in 0..inputs {
                     bytes[input_at(input)] = 1;
                     bytes[input_at(input) + 1..input_at(input) + 5]
@@ -174,16 +184,20 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
                 bytes[start + 48] = 0;
                 assert!(direct_joint_origin_frame(&bytes, &records, &scope, &types).is_none());
                 bytes[start + 48] = 1;
-                let length_selected = [399, 421].contains(&carrier_length);
+            }
+            if run.is_some() {
+                let length_selected = version == 16 && [399, 421].contains(&carrier_length);
                 for count in [0, inputs - 1, inputs + 1] {
-                    bytes[start + 285..start + 289].copy_from_slice(&count.to_le_bytes());
+                    bytes[start + count_at..start + count_at + 4]
+                        .copy_from_slice(&count.to_le_bytes());
                     assert_eq!(
                         direct_joint_origin_frame(&bytes, &records, &scope, &types).is_some(),
                         length_selected,
                         "{carrier_length} with count {count}"
                     );
                 }
-                bytes[start + 285..start + 289].copy_from_slice(&inputs.to_le_bytes());
+                bytes[start + count_at..start + count_at + 4]
+                    .copy_from_slice(&inputs.to_le_bytes());
                 for input in 0..inputs {
                     bytes[input_at(input)] = 0;
                     assert_eq!(

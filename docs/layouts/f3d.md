@@ -5189,6 +5189,28 @@ Unstated regions:
 - `0..11` (11 B): The indexed placement header.
 - `188..380` (192 B): Placement carrier payload before its scope backlink.
 
+## `joint_origin_direct_carrier_v6_counted`
+
+Spec §3.1 · layout: byte offsets · size: 325 B
+
+The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 34 | `zero_prefix` | `bytes[34]` | little | spec | carriers store 34 zero bytes |
+| 45 | 11 | `construction_reference` | `bytes[11]` | little | spec | a marked construction-record reference at offset 45 |
+| 56 | 4 | `zero_after_reference` | `bytes[4]` | little | spec | four zero bytes after that reference · value `[0, 0, 0, 0]` |
+| 60 | 128 | `matrix` | `f64[16]` | little | spec | The matrix columns give the axes and the origin in centimetres |
+| 223 | 4 | `input_count` | `u32` | little | spec | a u32 input count `C` at offset 223 |
+| 227 | 11 | `first_input_reference` | `bytes[11]` | little | spec | a u32 input count `C` at offset 223 |
+| 314 | 11 | `scope_backlink` | `bytes[11]` | little | derived | The one-input carrier length 314 + 11 minus 11. |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed placement header.
+- `188..223` (35 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `238..314` (76 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+
 ## `joint_origin_direct_carrier_412`
 
 Spec §3.1 · layout: byte offsets · size: 412 B

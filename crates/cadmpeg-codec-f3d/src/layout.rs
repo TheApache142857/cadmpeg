@@ -4911,6 +4911,28 @@ pub(crate) mod joint_origin_direct_carrier_391 {
     pub(crate) const SCOPE_BACKLINK: usize = 380;
 }
 
+/// Byte offsets for the `joint_origin_direct_carrier_v6_counted` record.
+///
+/// Spec §3.1. Record length 325 B.
+///
+/// ```text
+/// The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+/// ```
+pub(crate) mod joint_origin_direct_carrier_v6_counted {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 325;
+    /// Offset of `construction_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const CONSTRUCTION_REFERENCE: usize = 45;
+    /// Stated value of `zero_after_reference` (`bytes[4]`). Spec §3.1.
+    pub(crate) const ZERO_AFTER_REFERENCE_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+    /// Offset of `matrix` (`f64[16]`, little-endian). Spec §3.1.
+    pub(crate) const MATRIX: usize = 60;
+    /// Offset of `input_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const INPUT_COUNT: usize = 223;
+    /// Offset of `first_input_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const FIRST_INPUT_REFERENCE: usize = 227;
+}
+
 /// Byte offsets for the `joint_origin_direct_carrier_412` record.
 ///
 /// Spec §3.1. Record length 412 B.

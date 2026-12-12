@@ -307,6 +307,139 @@ fn assembly_datum_envelope_accepts_a_registered_joint_origin_carrier() {
     });
 }
 
+#[test]
+fn standalone_joint_origin_accepts_a_counted_version_6_carrier() {
+    use crate::native::F3dNative;
+    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use crate::records::feature::scope::DesignJointOriginReference;
+    use crate::records::feature::work_geometry::joint_origin::DesignJointOriginCarrierEvidence;
+    use crate::records::sketch_placement::SketchPlacementMatrix;
+
+    const INVALID: &str = "Fusion Design parameter scope has an invalid paired frame";
+    let stream = "f3d:Design/BulkStream.dat";
+    let construction = 90;
+    let mut origin = DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#91"),
+        DesignFeatureKind::JointOrigin,
+        91,
+    );
+    let carrier_index = origin.record_index + 1;
+    origin
+        .try_edit(|draft| {
+            draft.byte_offset = 1024;
+            draft.frame_length = 289;
+            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
+            draft.reference_count_offset = draft.byte_offset + 132;
+            draft.reference_members = ReferenceRun::unlocated(vec![carrier_index, construction]);
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    origin.with_joint_origin_transform(SketchPlacementMatrix::IDENTITY);
+    let origin_id = origin.id.clone();
+    let carrier_start = origin.paired_byte_offset() + 30;
+    {
+        let frame = origin.joint_origin_frame_mut().unwrap();
+        frame.joint_origin_transform_offset = carrier_start + 60;
+        frame.reference = Some(DesignJointOriginReference {
+            joint_origin_reference: construction,
+            joint_origin_reference_offset: carrier_start + 46,
+        });
+    }
+    let type_row = |byte_offset, guid: &str, version, index| {
+        SegmentType::try_new(
+            format!("f3d:Design/MetaStream.dat:design-type#{byte_offset}"),
+            SegmentTypeData {
+                byte_offset,
+                type_guid: guid.to_owned().try_into().unwrap(),
+                type_guid_offset: byte_offset + 4,
+                base_type_guid: BaseTypeGuid::Absent,
+                version,
+                version_offset: byte_offset + 44,
+                module: "Fusion".into(),
+                entities: ReferenceRun::unlocated(vec![index]),
+            },
+        )
+        .unwrap()
+    };
+    let header = |record_index, byte_offset, class_tag: &str| DesignRecordHeader {
+        id: format!("{stream}:design-record-header#{record_index}"),
+        record_index,
+        byte_offset,
+        class_tag: class_tag.to_owned().try_into().unwrap(),
+    };
+    let unbacked = F3dNative {
+        design_types: vec![
+            type_row(
+                0,
+                "02E8AA49-08B8-439C-A8C7-221BE20143D8",
+                2,
+                u64::from(origin.record_index),
+            ),
+            type_row(
+                100,
+                "7B6C3C2D-4096-4E6D-B225-699E8C2D9355",
+                6,
+                u64::from(carrier_index),
+            ),
+        ],
+        design_record_headers: vec![
+            header(origin.record_index, origin.byte_offset(), "317"),
+            header(carrier_index, carrier_start, "424"),
+            header(construction, 1800, "301"),
+        ],
+        design_parameter_scopes: vec![origin],
+        ..Default::default()
+    };
+    let mut prefix = vec![0; 34];
+    crate::test_support::push_marked_reference(&mut prefix, construction);
+    prefix.extend_from_slice(&[0; 4]);
+    let mut scope_backlink = Vec::new();
+    crate::test_support::push_marked_reference(&mut scope_backlink, 91);
+    let backed = |frame_length| {
+        let mut native = unbacked.clone();
+        native.design_parameter_scopes[0]
+            .joint_origin_frame_mut()
+            .unwrap()
+            .carrier = Some(DesignJointOriginCarrierEvidence {
+            frame_length,
+            prefix: prefix.clone().into(),
+            scope_backlink: scope_backlink.as_slice().try_into().unwrap(),
+        });
+        native
+    };
+    crate::test_support::with_decode_context(|decode| {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let findings = |native: &F3dNative| {
+            let ctx = super::super::Ctx::new(&ir, native, decode);
+            let mut findings = Vec::new();
+            super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
+            findings
+        };
+        let refused = |native: &F3dNative| {
+            findings(native).iter().any(|finding| {
+                finding.message == INVALID && finding.entity.as_deref() == Some(origin_id.as_str())
+            })
+        };
+        assert!(refused(&unbacked));
+        for frame_length in [325, 336, 347] {
+            let valid = findings(&backed(frame_length));
+            assert!(valid.is_empty(), "{frame_length}: {valid:?}");
+        }
+        for frame_length in [314, 358, 380] {
+            assert!(refused(&backed(frame_length)), "{frame_length}");
+        }
+        let mut sixteen = backed(336);
+        sixteen.design_types[1] = type_row(
+            100,
+            "7B6C3C2D-4096-4E6D-B225-699E8C2D9355",
+            16,
+            u64::from(carrier_index),
+        );
+        assert!(refused(&sixteen));
+    });
+}
+
 /// A role-`0x10` construction group with record index `record_index`, owned
 /// by `OffsetFaces` scope record 17.
 fn offset_faces_group(

@@ -2388,12 +2388,15 @@ A version-2 `JointOrigin` scope can store its solved frame in a separate placeme
 
 | Carrier version | Carrier length | Matrix offset | Scope backlink offset |
 | ---: | ---: | ---: | ---: |
+| 6 | 314 + 11·C, `C` from 1 to 3 | 60 | length − 11 |
 | 6 | 369 | 60 | 358 |
 | 6 | 391 | 60 | 380 |
 | 8 | 412 | 61 | 401 |
 | 16 | 377 + 11·C, `C` from 1 to 4 | 69 | length − 11 |
 
-The 369- and 391-byte carriers store 34 zero bytes after the indexed header, a marked construction-record reference at offset 45, and four zero bytes after that reference. The 412-byte carrier stores 35 zero bytes after the indexed header, a marked construction-record reference at offset 46, and the bytes `00 00 01 00` after that reference. The matrix columns give the axes and the origin in centimetres.
+The 369- and 391-byte carriers and the counted version-6 carriers store 34 zero bytes after the indexed header, a marked construction-record reference at offset 45, and four zero bytes after that reference. The 412-byte carrier stores 35 zero bytes after the indexed header, a marked construction-record reference at offset 46, and the bytes `00 00 01 00` after that reference. The matrix columns give the axes and the origin in centimetres.
+
+The counted version-6 placement carrier stores the fields of the 369-byte carrier up to its matrix, a u32 input count `C` at offset 223, and `C` 11-byte marked input references, each naming a record, from offset 227. The carrier length is 314 + 11·C, and the scope backlink is at the carrier length minus 11. The 325-, 336-, and 347-byte carriers, with `C` 1, 2, and 3, supply the solved frame when the u32 at offset 223 is `C` and each input reference names a record.
 
 The version-16 placement carrier stores 37 zero bytes after the indexed header, byte `1` at offset 48, a marked construction-record reference at offset 49, nine zero bytes at offset 60, and the matrix at offset 69. It stores a u32 input count `C` at offset 285, and `C` 11-byte marked input references, each naming a record, follow the count at offset 289. The carrier length is 377 + 11·C, and the scope backlink is at the carrier length minus 11. The solved matrix includes the Joint Origin offsets and rotation; its origin is in centimetres. The 399- and 421-byte carriers, with `C` 2 and 4, supply the solved frame by their length and registered type. The 388- and 410-byte carriers, with `C` 1 and 3, supply it when the u32 at offset 285 is `C` and each input reference names a record. A version-16 carrier of another length supplies no solved frame.
 

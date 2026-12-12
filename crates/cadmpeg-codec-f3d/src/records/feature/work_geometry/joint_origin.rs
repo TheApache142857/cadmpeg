@@ -10,7 +10,7 @@ use crate::bytes::local_reference_target;
 use crate::layout::{
     joint_origin_direct_carrier_369 as short, joint_origin_direct_carrier_391 as long,
     joint_origin_direct_carrier_412 as extended, joint_origin_direct_carrier_v16 as counted,
-    joint_origin_scope_carrier_separation,
+    joint_origin_direct_carrier_v6_counted as counted_v6, joint_origin_scope_carrier_separation,
 };
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope,
@@ -23,9 +23,26 @@ const PLACEMENT_TYPE_GUID: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
 const INPUT_REFERENCE_LEN: usize = counted::LEN - counted::SCOPE_BACKLINK;
 /// The input counts of a version-16 carrier whose frame the decoder reads.
 const INPUT_COUNTS: std::ops::RangeInclusive<u32> = 1..=4;
+/// The input counts of a counted version-6 carrier whose frame the decoder reads.
+const VERSION_6_INPUT_COUNTS: std::ops::RangeInclusive<u32> = 1..=3;
 /// The input counts of the 399- and 421-byte carriers, whose length and
 /// registered type select the frame without a check of the input run.
 const LENGTH_SELECTED_COUNTS: [u32; 2] = [2, 4];
+
+/// The input count of a counted carrier of `length` bytes, one input per
+/// 11 bytes beyond the one-input length `one_input`, when `counts` holds it.
+fn implied_inputs(
+    length: usize,
+    one_input: usize,
+    counts: std::ops::RangeInclusive<u32>,
+) -> Option<u32> {
+    let extra = length.checked_sub(one_input)?;
+    if extra % INPUT_REFERENCE_LEN != 0 {
+        return None;
+    }
+    let inputs = u32::try_from(extra / INPUT_REFERENCE_LEN + 1).ok()?;
+    counts.contains(&inputs).then_some(inputs)
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignJointOriginCarrierEvidence {
@@ -43,10 +60,19 @@ pub(crate) struct DirectJointOriginCarrier {
     pub(crate) construction_reference: usize,
     pub(crate) reference_suffix: &'static [u8],
     prefix_marker: Option<usize>,
-    /// The input count that `admits_inputs` checks; `None` for a form whose
+    /// The input run that `admits_inputs` checks; `None` for a form whose
     /// input run is unchecked.
-    inputs: Option<u32>,
+    inputs: Option<InputRun>,
     version: u32,
+}
+
+/// `count` marked input references from offset `first_at`, after the u32
+/// count at offset `count_at`.
+#[derive(Clone, Copy)]
+struct InputRun {
+    count: u32,
+    count_at: usize,
+    first_at: usize,
 }
 
 impl DirectJointOriginCarrier {
@@ -58,6 +84,7 @@ impl DirectJointOriginCarrier {
                 forms
                     .into_iter()
                     .chain(Self::counted(scope, length))
+                    .chain(Self::counted_version_6(scope, length))
                     .filter(|carrier| carrier.length == length)
                     .collect()
             })
@@ -119,14 +146,7 @@ impl DirectJointOriginCarrier {
     /// reference per 11 bytes beyond the one-input form, for each count in `INPUT_COUNTS`.
     fn counted(scope: &DesignParameterScope, length: usize) -> Option<Self> {
         let (record_index, start) = Self::location(scope)?;
-        let extra = length.checked_sub(counted::LEN)?;
-        if extra % INPUT_REFERENCE_LEN != 0 {
-            return None;
-        }
-        let inputs = u32::try_from(extra / INPUT_REFERENCE_LEN + 1).ok()?;
-        if !INPUT_COUNTS.contains(&inputs) {
-            return None;
-        }
+        let inputs = implied_inputs(length, counted::LEN, INPUT_COUNTS)?;
         Some(Self {
             record_index,
             start,
@@ -136,8 +156,36 @@ impl DirectJointOriginCarrier {
             construction_reference: counted::CONSTRUCTION_REFERENCE,
             reference_suffix: &counted::REFERENCE_SUFFIX_VALUE,
             prefix_marker: Some(counted::PREFIX_MARKER),
-            inputs: (!LENGTH_SELECTED_COUNTS.contains(&inputs)).then_some(inputs),
+            inputs: (!LENGTH_SELECTED_COUNTS.contains(&inputs)).then_some(InputRun {
+                count: inputs,
+                count_at: counted::INPUT_COUNT,
+                first_at: counted::FIRST_INPUT_REFERENCE,
+            }),
             version: 16,
+        })
+    }
+
+    /// The counted version-6 carrier of `length` bytes, whose input run holds
+    /// one reference per 11 bytes beyond the one-input form, for each count in
+    /// `VERSION_6_INPUT_COUNTS`.
+    fn counted_version_6(scope: &DesignParameterScope, length: usize) -> Option<Self> {
+        let (record_index, start) = Self::location(scope)?;
+        let inputs = implied_inputs(length, counted_v6::LEN, VERSION_6_INPUT_COUNTS)?;
+        Some(Self {
+            record_index,
+            start,
+            length,
+            matrix: counted_v6::MATRIX,
+            scope_backlink: length.checked_sub(INPUT_REFERENCE_LEN)?,
+            construction_reference: counted_v6::CONSTRUCTION_REFERENCE,
+            reference_suffix: &counted_v6::ZERO_AFTER_REFERENCE_VALUE,
+            prefix_marker: None,
+            inputs: Some(InputRun {
+                count: inputs,
+                count_at: counted_v6::INPUT_COUNT,
+                first_at: counted_v6::FIRST_INPUT_REFERENCE,
+            }),
+            version: 6,
         })
     }
 
@@ -145,13 +193,13 @@ impl DirectJointOriginCarrier {
     /// implies, followed by that many marked references to records, for a
     /// form whose input run is checked.
     pub(crate) fn admits_inputs(&self, frame: &[u8]) -> bool {
-        self.inputs.is_none_or(|inputs| {
-            cadmpeg_core::decode::View::u32_le_at(frame, counted::INPUT_COUNT) == Some(inputs)
-                && (0..inputs).all(|input| {
+        self.inputs.is_none_or(|run| {
+            cadmpeg_core::decode::View::u32_le_at(frame, run.count_at) == Some(run.count)
+                && (0..run.count).all(|input| {
                     usize::try_from(input)
                         .ok()
                         .and_then(|input| input.checked_mul(INPUT_REFERENCE_LEN))
-                        .and_then(|delta| counted::FIRST_INPUT_REFERENCE.checked_add(delta))
+                        .and_then(|delta| run.first_at.checked_add(delta))
                         .and_then(|at| local_reference_target(frame, at, false))
                         .is_some_and(|index| index != 0)
                 })

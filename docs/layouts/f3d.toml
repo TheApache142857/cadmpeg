@@ -16495,6 +16495,80 @@ source = "spec"
 anchor = "The final eleven bytes of the carrier are a marked scope backlink"
 
 [[record]]
+name = "joint_origin_direct_carrier_v6_counted"
+kind = "byte"
+section = "3.1"
+anchor = "The counted version-6 placement carrier stores"
+size = 325
+note = "The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed placement header."
+
+[[record.field]]
+name = "zero_prefix"
+offset = 11
+type = "bytes[34]"
+source = "spec"
+anchor = "carriers store 34 zero bytes"
+
+[[record.field]]
+name = "construction_reference"
+offset = 45
+type = "bytes[11]"
+source = "spec"
+anchor = "a marked construction-record reference at offset 45"
+
+[[record.field]]
+name = "zero_after_reference"
+offset = 56
+type = "bytes[4]"
+source = "spec"
+anchor = "four zero bytes after that reference"
+value = [0, 0, 0, 0]
+
+[[record.field]]
+name = "matrix"
+offset = 60
+type = "f64[16]"
+source = "spec"
+anchor = "The matrix columns give the axes and the origin in centimetres"
+
+[[record.gap]]
+offset = 188
+size = 35
+note = "Carrier fields outside the solved-frame prefix, the input run and the backlink."
+
+[[record.field]]
+name = "input_count"
+offset = 223
+type = "u32"
+source = "spec"
+anchor = "a u32 input count `C` at offset 223"
+
+[[record.field]]
+name = "first_input_reference"
+offset = 227
+type = "bytes[11]"
+source = "spec"
+anchor = "a u32 input count `C` at offset 223"
+
+[[record.gap]]
+offset = 238
+size = 76
+note = "Carrier fields outside the solved-frame prefix, the input run and the backlink."
+
+[[record.field]]
+name = "scope_backlink"
+offset = 314
+type = "bytes[11]"
+source = "derived"
+anchor = "the scope backlink is at the carrier length minus 11"
+note = "The one-input carrier length 314 + 11 minus 11."
+
+[[record]]
 name = "joint_origin_direct_carrier_412"
 kind = "byte"
 section = "3.1"
