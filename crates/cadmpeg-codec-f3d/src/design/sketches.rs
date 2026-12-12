@@ -817,6 +817,8 @@ pub(crate) struct SpatialSketchEntityPair {
 /// A relation or a dimension, of its operands.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SpatialSketchConstraintDefinition {
+    /// A point of the sketch held at its stored position.
+    Fixed { entity: SpatialSketchEntityId },
     Coincident {
         first: SpatialSketchEntityId,
         second: SpatialSketchEntityId,
@@ -905,7 +907,8 @@ impl SpatialSketchConstraintDefinition {
             | Self::ParallelLineSetDistance { parameter, .. } => Some(parameter),
             Self::Offset { parameter, .. } => parameter.as_ref().map(|parameter| &parameter.id),
             Self::Native { parameter, .. } => parameter.as_ref(),
-            Self::Coincident { .. }
+            Self::Fixed { .. }
+            | Self::Coincident { .. }
             | Self::Symmetric { .. }
             | Self::PointOnSurface { .. }
             | Self::Midpoint { .. }
@@ -947,9 +950,44 @@ impl SpatialSketchConstraintDefinition {
                     && distinct(sources.iter().chain(results), 2)
             }
             Self::Native { operands, .. } => !operands.is_empty(),
-            Self::LineLength { .. } | Self::ParallelToDirection { .. } => true,
+            Self::Fixed { .. } | Self::LineLength { .. } | Self::ParallelToDirection { .. } => true,
         };
         consistent.then_some(self)
+    }
+
+    /// The entities of the sketch that the relation or the dimension names.
+    pub(crate) fn entities(&self) -> Vec<&SpatialSketchEntityId> {
+        match self {
+            Self::Fixed { entity }
+            | Self::LineLength { entity, .. }
+            | Self::ParallelToDirection { entity, .. } => vec![entity],
+            Self::Coincident { first, second }
+            | Self::Tangent { first, second }
+            | Self::PointDistance { first, second, .. }
+            | Self::ParallelLineDistance { first, second, .. } => vec![first, second],
+            Self::Symmetric {
+                first,
+                second,
+                axis,
+            } => vec![first, second, axis],
+            Self::PointOnSurface { point, surface } => vec![point, surface],
+            Self::Midpoint { point, entity } => vec![point, entity],
+            Self::PointLineDistance { point, line, .. } => vec![point, line],
+            Self::RepeatedLineLength { entities, .. } | Self::SplineGroup { entities } => {
+                entities.iter().collect()
+            }
+            Self::RepeatedParallelLineDistance { pairs, .. } => pairs
+                .iter()
+                .flat_map(|pair| [&pair.first, &pair.second])
+                .collect(),
+            Self::ParallelLineSetDistance { first, second, .. } => {
+                first.iter().chain(second).collect()
+            }
+            Self::Offset {
+                sources, results, ..
+            } => sources.iter().chain(results).collect(),
+            Self::Native { .. } => Vec::new(),
+        }
     }
 }
 
