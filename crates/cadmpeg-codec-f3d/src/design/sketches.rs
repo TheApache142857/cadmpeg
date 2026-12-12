@@ -921,6 +921,7 @@ impl SpatialSketchConstraintDefinition {
     /// The relation, where its operands can be those of one.
     pub(crate) fn consistent(self) -> Option<Self> {
         let consistent = match &self {
+            Self::Fixed { .. } => true,
             Self::Coincident { first, second }
             | Self::Tangent { first, second }
             | Self::PointDistance { first, second, .. }
@@ -950,44 +951,9 @@ impl SpatialSketchConstraintDefinition {
                     && distinct(sources.iter().chain(results), 2)
             }
             Self::Native { operands, .. } => !operands.is_empty(),
-            Self::Fixed { .. } | Self::LineLength { .. } | Self::ParallelToDirection { .. } => true,
+            Self::LineLength { .. } | Self::ParallelToDirection { .. } => true,
         };
         consistent.then_some(self)
-    }
-
-    /// The entities of the sketch that the relation or the dimension names.
-    pub(crate) fn entities(&self) -> Vec<&SpatialSketchEntityId> {
-        match self {
-            Self::Fixed { entity }
-            | Self::LineLength { entity, .. }
-            | Self::ParallelToDirection { entity, .. } => vec![entity],
-            Self::Coincident { first, second }
-            | Self::Tangent { first, second }
-            | Self::PointDistance { first, second, .. }
-            | Self::ParallelLineDistance { first, second, .. } => vec![first, second],
-            Self::Symmetric {
-                first,
-                second,
-                axis,
-            } => vec![first, second, axis],
-            Self::PointOnSurface { point, surface } => vec![point, surface],
-            Self::Midpoint { point, entity } => vec![point, entity],
-            Self::PointLineDistance { point, line, .. } => vec![point, line],
-            Self::RepeatedLineLength { entities, .. } | Self::SplineGroup { entities } => {
-                entities.iter().collect()
-            }
-            Self::RepeatedParallelLineDistance { pairs, .. } => pairs
-                .iter()
-                .flat_map(|pair| [&pair.first, &pair.second])
-                .collect(),
-            Self::ParallelLineSetDistance { first, second, .. } => {
-                first.iter().chain(second).collect()
-            }
-            Self::Offset {
-                sources, results, ..
-            } => sources.iter().chain(results).collect(),
-            Self::Native { .. } => Vec::new(),
-        }
     }
 }
 

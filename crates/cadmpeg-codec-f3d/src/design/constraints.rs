@@ -1043,7 +1043,7 @@ pub(crate) fn spatial_fixed_point_constraints(
     };
     let used = constraints
         .iter()
-        .flat_map(|constraint| constraint.definition.entities())
+        .flat_map(|constraint| point_operands(&constraint.definition))
         .collect::<std::collections::BTreeSet<_>>();
     let named = constraints
         .iter()
@@ -1102,6 +1102,33 @@ pub(crate) fn spatial_fixed_point_constraints(
             })
         })
         .collect()
+}
+
+/// The entities of the spatial relation or dimension `definition` that can be
+/// points. The kinds left out name only curves or surfaces.
+fn point_operands(
+    definition: &crate::design::sketches::SpatialSketchConstraintDefinition,
+) -> Vec<&cadmpeg_ir::design::ids::SpatialSketchEntityId> {
+    use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
+    match definition {
+        Definition::Fixed { entity } => vec![entity],
+        Definition::Coincident { first, second }
+        | Definition::Tangent { first, second }
+        | Definition::PointDistance { first, second, .. } => vec![first, second],
+        Definition::Symmetric {
+            first,
+            second,
+            axis,
+        } => vec![first, second, axis],
+        Definition::PointOnSurface { point, .. }
+        | Definition::Midpoint { point, .. }
+        | Definition::PointLineDistance { point, .. } => vec![point],
+        Definition::SplineGroup { entities } => entities.iter().collect(),
+        Definition::Offset {
+            sources, results, ..
+        } => sources.iter().chain(results).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The losses of the points of `points` that set flag lane 3, per stream: one
