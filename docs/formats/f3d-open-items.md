@@ -104,13 +104,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Bind the type registration, carrier frame, occurrence space, input roles, offset signs, and axis flags to final geometry in independent designs. Establish the relation between the timeline label Coordinate System and the registered JointOrigin type.
 
-### DR-1265. Producer and inputs of the counted version-6 placement carrier
+### DR-1266. Producer and inputs of the counted version-6 placement carrier
 
 **Question.** Which Fusion build or model state writes the counted version-6 `JointOrigin` placement carrier, and which construction inputs do the marked references after its input count name?
 
-**Known.** `f3d.md` §3.1 "The counted version-6 placement carrier stores" gives the layout. The carrier has type `7B6C3C2D-4096-4E6D-B225-699E8C2D9355`, version 6, follows a version-2 `JointOrigin` scope at the next record index, and starts 30 bytes after the paired scope header. It stores input counts 1, 2, and 3, with carrier lengths 325, 336, and 347 bytes. The documents that store it name ASM versions 226.5 through 228.5 in their geometry streams. Documents of ASM version 232 store version-16 carriers for Joint Origins on a vertex, an edge midpoint, a face centre, a circle centre, an edge intersection, and between two planes. The decoder reads the solved frame of the counted version-6 carrier and keeps its input references in the source.
+**Known.** `f3d.md` §3.1 "The counted version-6 placement carrier stores" gives the layout. The carrier has type `7B6C3C2D-4096-4E6D-B225-699E8C2D9355`, version 6, follows a version-2 `JointOrigin` scope at the next record index, and starts 30 bytes after the paired scope header. It stores input counts 1, 2, and 3, with carrier lengths 325, 336, and 347 bytes. A carrier of this form occurs with geometry-stream ASM versions 226.5 through 228.5. Version-16 carriers occur with geometry-stream ASM version 232 for Joint Origins on a vertex, an edge midpoint, a face centre, a circle centre, an edge intersection, and between two planes. The 369- and 391-byte version-6 carriers have the lengths 314 + 11·5 and 314 + 11·7 and also end in a scope backlink; the decoder reads them without an input check. The decoder reads the solved frame of the counted version-6 carrier and keeps its input references in the source.
 
-**Need.** One model with a Joint Origin on each of a vertex, an edge midpoint, a face centre, and between two planes, saved by a Fusion build that writes ASM version 226 to 228, and the same model saved by the current build. Compare the carrier versions, lengths, input counts, and the records that the input references name.
+**Need.** One model with a Joint Origin on each of a vertex, an edge midpoint, a face centre, and between two planes, saved by a Fusion build that writes ASM version 226 to 228, and the same model saved by the current build. Compare the carrier versions, lengths, input counts, and the records that the input references name. Find whether the 369- and 391-byte carriers store an input count at offset 223.
 
 ### DR-817. Silhouette Split direction selection
 

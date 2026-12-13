@@ -27,7 +27,9 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
     for (scope_length, carrier_length, construction_reference, suffix, version, run, admitted) in [
         (315, 369, 45, &[0, 0, 0, 0][..], 6, None, true),
         (398, 391, 45, &[0, 0, 0, 0][..], 6, None, true),
+        (289, 314, 45, &[0, 0, 0, 0][..], 6, V6_RUN, false),
         (289, 325, 45, &[0, 0, 0, 0][..], 6, V6_RUN, true),
+        (289, 330, 45, &[0, 0, 0, 0][..], 6, V6_RUN, false),
         (289, 336, 45, &[0, 0, 0, 0][..], 6, V6_RUN, true),
         (332, 347, 45, &[0, 0, 0, 0][..], 6, V6_RUN, true),
         (332, 358, 45, &[0, 0, 0, 0][..], 6, V6_RUN, false),
@@ -36,6 +38,7 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
         (355, 399, 49, &[0; 9][..], 16, V16_RUN, true),
         (403, 410, 49, &[0; 9][..], 16, V16_RUN, true),
         (403, 421, 49, &[0; 9][..], 16, V16_RUN, true),
+        (355, 393, 49, &[0; 9][..], 16, V16_RUN, false),
         (403, 432, 49, &[0; 9][..], 16, V16_RUN, false),
     ] {
         for (source_kind, label) in [

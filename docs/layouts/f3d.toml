@@ -16553,7 +16553,7 @@ name = "first_input_reference"
 offset = 227
 type = "bytes[11]"
 source = "spec"
-anchor = "a u32 input count `C` at offset 223"
+anchor = "from offset 227"
 
 [[record.gap]]
 offset = 238
