@@ -1150,6 +1150,115 @@ fn poses_assumed(
     )))
 }
 
+/// Whether every history of `histories` tiles its chain through `entries`:
+/// no item that changes a state is tailless, unresolved or ambiguous, each
+/// bound item of a history after its first states the state of the item
+/// before it as its preceding state or stays at that state, the last bound
+/// item of each history stands at its head in `heads`, and a history with no
+/// bound item stores one state at most.
+fn tiled(entries: &[Entry<'_>], heads: &[Option<i64>], histories: &[History<'_>]) -> bool {
+    if entries.iter().any(|entry| {
+        !entry.stateless
+            && matches!(
+                entry.kind,
+                Kind::Tailless | Kind::Unresolved(_) | Kind::Ambiguous { .. }
+            )
+    }) {
+        return false;
+    }
+    let mut last = vec![None; histories.len()];
+    for entry in entries {
+        if let Kind::Bound {
+            history,
+            state,
+            previous,
+        } = entry.kind
+        {
+            if let Some(prior) = last[history] {
+                if previous != Some(prior) && !(state == prior && previous == Some(state)) {
+                    return false;
+                }
+            }
+            last[history] = Some(state);
+        }
+    }
+    last.iter()
+        .zip(heads)
+        .zip(histories)
+        .all(|((last, head), history)| match last {
+            Some(state) => Some(*state) == *head,
+            None => history.states.len() <= 1,
+        })
+}
+
+/// Binds each entry of `entries` at the indices `creations`, an item that
+/// creates a component occurrence and stores no history state, before the
+/// current position, to the state of the nearest earlier bound item, as an
+/// item that changes no state, where every history tiles (by [`tiled`]) and
+/// `complete` holds. Returns each bound entry's index with that earlier
+/// item's index.
+fn adopt_creations(
+    entries: &mut [Entry<'_>],
+    heads: &[Option<i64>],
+    histories: &[History<'_>],
+    creations: &[usize],
+    complete: bool,
+) -> Vec<(usize, usize)> {
+    if !complete || !tiled(entries, heads, histories) {
+        return Vec::new();
+    }
+    let mut adopted = Vec::new();
+    for &index in creations {
+        let entry = &entries[index];
+        if entry.stateless || entry.current || entry.kind != Kind::NoState {
+            continue;
+        }
+        let Some((earlier, history, state)) =
+            entries[..index]
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(earlier, entry)| match entry.kind {
+                    Kind::Bound { history, state, .. } => Some((earlier, history, state)),
+                    _ => None,
+                })
+        else {
+            continue;
+        };
+        entries[index].kind = Kind::Bound {
+            history,
+            state,
+            previous: Some(state),
+        };
+        adopted.push((index, earlier));
+    }
+    adopted
+}
+
+/// One loss for each item of `adopted`, an index into `entries` with the
+/// earlier item whose state the walk gave it.
+fn creations_assumed(
+    definition: &ProductDefinitionId,
+    entries: &[Entry<'_>],
+    histories: &[History<'_>],
+    adopted: &[(usize, usize)],
+) -> Vec<LossNote> {
+    adopted
+        .iter()
+        .filter_map(|&(index, earlier)| {
+            let Kind::Bound { history, state, .. } = entries[index].kind else {
+                return None;
+            };
+            Some(F3dLossCode::HistoryComponentCreationStateAssumed.note(format!(
+                "scope {definition}: the state after feature {}, which creates a component occurrence and stores no history state, is taken to be state {state} of {}, the state after feature {}, with every other history at its state after that item: the item is taken to change no body of any history, and its occurrence is a member at its current pose.",
+                entries[index].feature,
+                histories[history].blob.stream,
+                entries[earlier].feature
+            )))
+        })
+        .collect()
+}
+
 /// The loss of the states that each of `histories` stores after the state
 /// of its last item in `entries`, which the walk takes the current state to
 /// hold.
@@ -1551,6 +1660,20 @@ impl<'r> Reader<'r, '_> {
         contest(&mut entries, &histories);
         let inferred = resolve(&mut entries, &heads, &histories);
         mark_current(&mut entries, &heads, &others, end);
+        let creations = self.creations(&entries, configuration);
+        let adopted = adopt_creations(
+            &mut entries,
+            &heads,
+            &histories,
+            &creations,
+            others.is_empty(),
+        );
+        self.losses.extend(creations_assumed(
+            &scope.definition,
+            &entries,
+            &histories,
+            &adopted,
+        ));
         self.losses.extend(unstated(&scope.definition, &entries));
         self.losses
             .extend(unresolved(&scope.definition, &entries, &histories));
@@ -1634,6 +1757,30 @@ impl<'r> Reader<'r, '_> {
             &planned[..out.len()],
         ));
         Ok(Ok(()))
+    }
+
+    /// The indices of the entries of `entries` whose feature creates a
+    /// component occurrence: a new-component group item.
+    fn creations(
+        &self,
+        entries: &[Entry<'_>],
+        configuration: Option<&ConfigurationId>,
+    ) -> Vec<usize> {
+        entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                self.ir
+                    .feature_definition_in(entry.feature, configuration)
+                    .is_ok_and(|definition| {
+                        matches!(
+                            &definition.operation,
+                            FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:NewComponent"
+                        )
+                    })
+            })
+            .map(|(index, _)| index)
+            .collect()
     }
 
     /// Whether `member`, which has no entry, changes no state: a feature

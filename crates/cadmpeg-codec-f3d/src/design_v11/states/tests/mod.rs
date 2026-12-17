@@ -46,6 +46,7 @@ use super::{
     Marks, Plan, Planned, Reach, Reader, Role, Rule, Scope, Tail, Tails, Walk,
 };
 
+mod component_creations;
 mod consumed_owners;
 mod gaps_and_stops;
 mod helix_axes;
