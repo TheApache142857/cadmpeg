@@ -9,6 +9,18 @@ use std::sync::Arc;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
+const EPS_HISTORY_SAME_AXIS_LINE_E9: f64 = 1.0e-9;
+const EPS_HISTORY_SAME_AXIS_LINE_E8: f64 = 1.0e-8;
+
+pub(crate) fn same_axis_line(left: (Point3, Vector3), right: (Point3, Vector3)) -> bool {
+    let direction_dot = left.1.dot(right.1);
+    if (direction_dot.abs() - 1.0).abs() > EPS_HISTORY_SAME_AXIS_LINE_E9 {
+        return false;
+    }
+    let distance = right.0.vector_from(left.0).cross(left.1).norm();
+    distance.is_finite() && distance <= EPS_HISTORY_SAME_AXIS_LINE_E8
+}
+
 /// Stream-size and history-entry-count pair from an ASM history preamble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AsmPreamble {
@@ -28,11 +40,10 @@ pub(crate) struct AsmHistory {
     states: Vec<AsmDeltaState>,
     pub(crate) topology_scope: AsmTopologyScope,
     pub(crate) materialized: MaterializedTopologies,
-    /// Framing errors of the history records that
-    /// [`Self::retain_state_headers`] dropped, in record order.
-    framing_errors: Vec<String>,
+    /// Framing errors of the source records, in record order.
+    pub(crate) framing_errors: Vec<String>,
     pub(crate) changes: Vec<cadmpeg_asm::history::DeltaStateView<'static>>,
-    snapshot_edges: Vec<(u64, u64)>,
+    pub(crate) snapshot_edges: Vec<(u64, u64)>,
 }
 
 impl AsmHistory {
@@ -88,6 +99,7 @@ impl AsmHistory {
     /// Drops the bulletin boards and history records of every state and
     /// keeps the framing errors of the records. The source image holds the
     /// bytes of both verbatim.
+    #[cfg(test)]
     pub(crate) fn retain_state_headers(&mut self) {
         self.snapshot_edges = self.snapshot_records().collect();
         self.changes = self
@@ -117,6 +129,16 @@ impl AsmHistory {
             );
             state.bulletin_boards = Vec::new();
             state.records = Vec::new();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn restore_children(&mut self, children: Vec<AsmDeltaState>) {
+        self.framing_errors.clear();
+        self.release_selection_inputs();
+        for (state, child) in self.states.iter_mut().zip(children) {
+            state.records = child.records;
+            state.bulletin_boards = child.bulletin_boards;
         }
     }
 
@@ -1761,6 +1783,10 @@ pub(crate) enum AsmTransitionError {
 }
 
 pub(crate) use chain::{
-    AsmStateSnapshot, CachedRecordArchive, HeldTopologies, MaterializedTopologies,
+    AsmStateSnapshot, CachedRecordArchive, FamilySlots, HeldTopologies, MaterializedTopologies,
 };
-mod chain;
+pub(crate) mod archive;
+pub(crate) mod chain;
+pub(crate) mod fast_map;
+pub(crate) mod states;
+pub(crate) mod tail;
