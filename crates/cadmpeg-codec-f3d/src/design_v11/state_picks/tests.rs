@@ -759,6 +759,7 @@ mod tail_bodies {
             component_owner: None,
             component_owner_unresolved: false,
             history_only,
+            selector_ordinal: false,
             consumers: Vec::new(),
             id: format!("{STREAM}:design-body-binding#{}", 20 + ordinal * 100),
             stream: "Design/BulkStream.dat".into(),
@@ -1940,3 +1941,5 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
         )])
     );
 }
+
+mod datum_elements;
