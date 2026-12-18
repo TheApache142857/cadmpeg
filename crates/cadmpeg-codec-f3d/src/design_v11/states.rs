@@ -1153,11 +1153,12 @@ fn poses_assumed(
 }
 
 /// Whether every history of `histories` tiles its chain through `entries`:
-/// no item that changes a state is tailless, unresolved or ambiguous, each
-/// bound item of a history after its first states the state of the item
-/// before it as its preceding state or stays at that state, the last bound
-/// item of each history stands at its head in `heads`, and a history with no
-/// bound item stores one state at most.
+/// no item that changes a state is tailless, unresolved or ambiguous, the
+/// first bound item of each history states the lowest stored state of that
+/// history as its preceding state, each later bound item states the state of
+/// the bound item before it, the last bound item of each history stands at
+/// its head in `heads`, and a history with no bound item stores one state at
+/// most.
 fn tiled(entries: &[Entry<'_>], heads: &[Option<i64>], histories: &[History<'_>]) -> bool {
     if entries.iter().any(|entry| {
         !entry.stateless
@@ -1176,10 +1177,9 @@ fn tiled(entries: &[Entry<'_>], heads: &[Option<i64>], histories: &[History<'_>]
             previous,
         } = entry.kind
         {
-            if let Some(prior) = last[history] {
-                if previous != Some(prior) && !(state == prior && previous == Some(state)) {
-                    return false;
-                }
+            let prior = last[history].or_else(|| histories[history].states.keys().next().copied());
+            if prior.is_none() || previous != prior {
+                return false;
             }
             last[history] = Some(state);
         }
@@ -1195,10 +1195,10 @@ fn tiled(entries: &[Entry<'_>], heads: &[Option<i64>], histories: &[History<'_>]
 
 /// Binds each entry of `entries` at the indices `creations`, an item that
 /// creates a component occurrence and stores no history state, before the
-/// current position, to the state of the nearest earlier bound item, as an
-/// item that changes no state, where every history tiles (by [`tiled`]) and
-/// `complete` holds. Returns each bound entry's index with that earlier
-/// item's index.
+/// current position, to the state of the nearest earlier item that changes a
+/// state, where the walk binds that item, as an item that changes no state,
+/// where every history tiles (by [`tiled`]) and `complete` holds. Returns
+/// each bound entry's index with that earlier item's index.
 fn adopt_creations(
     entries: &mut [Entry<'_>],
     heads: &[Option<i64>],
@@ -1215,15 +1215,12 @@ fn adopt_creations(
         if entry.stateless || entry.current || entry.kind != Kind::NoState {
             continue;
         }
-        let Some((earlier, history, state)) =
-            entries[..index]
-                .iter()
-                .enumerate()
-                .rev()
-                .find_map(|(earlier, entry)| match entry.kind {
-                    Kind::Bound { history, state, .. } => Some((earlier, history, state)),
-                    _ => None,
-                })
+        let Some((earlier, Kind::Bound { history, state, .. })) = entries[..index]
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, entry)| !entry.stateless)
+            .map(|(earlier, entry)| (earlier, entry.kind.clone()))
         else {
             continue;
         };
@@ -1235,6 +1232,23 @@ fn adopt_creations(
         adopted.push((index, earlier));
     }
     adopted
+}
+
+/// Gives each entry of `adopted` back the reading that the walk has without
+/// it where the plan of `entries` holds `planned` evaluations, more than
+/// `limit`: an adopted item then takes no evaluation of the state chain
+/// ceiling from the items that the walk states without it.
+fn fit_ceiling(
+    entries: &mut [Entry<'_>],
+    adopted: &mut Vec<(usize, usize)>,
+    planned: usize,
+    limit: u64,
+) {
+    if u64::try_from(planned).map_or(true, |planned| planned > limit) {
+        for (index, _) in adopted.drain(..) {
+            entries[index].kind = Kind::NoState;
+        }
+    }
 }
 
 /// Whether `operation` is a new-component item: the native
@@ -1678,13 +1692,22 @@ impl<'r> Reader<'r, '_> {
         let inferred = resolve(&mut entries, &heads, &histories);
         mark_current(&mut entries, &heads, &others, end);
         let creations = self.creations(&entries, configuration);
-        let adopted = adopt_creations(
+        let mut adopted = adopt_creations(
             &mut entries,
             &heads,
             &histories,
             &creations,
             others.is_empty(),
         );
+        if !adopted.is_empty() {
+            let planned = plan(&entries, &heads, &names).planned.len();
+            fit_ceiling(
+                &mut entries,
+                &mut adopted,
+                planned,
+                self.ctx.policy().limits.max_state_chain_depth,
+            );
+        }
         self.losses.extend(creations_assumed(
             &scope.definition,
             &entries,

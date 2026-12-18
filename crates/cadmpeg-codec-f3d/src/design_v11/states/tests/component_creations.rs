@@ -2,7 +2,9 @@
 //! The state after an item that creates a component occurrence and stores
 //! no history state, where every history tiles its chain.
 
-use super::super::{adopt_creations, creates_component, creations_assumed, plan, tiled, Kind};
+use super::super::{
+    adopt_creations, creates_component, creations_assumed, fit_ceiling, plan, tiled, Kind,
+};
 use super::{bound, design, heads, histories, walk, Stored};
 use crate::loss::F3dLossCode;
 
@@ -195,4 +197,100 @@ fn another_placement_creates_no_component() {
     assert!(!creates_component(&operation(
         r#"{"kind": "native", "value": {"kind": "f3d:Paste", "native_options": {}, "source_settings": {}}}"#
     )));
+}
+
+/// The adoptions of the creations `creations` among the items `names` of
+/// the root and part histories, whose kinds are `kinds`.
+fn adopted(names: &[&str], kinds: Vec<Kind>, creations: &[usize]) -> Vec<(usize, usize)> {
+    let design = design(names, names[names.len() - 1], Vec::new());
+    let two = [root(), part()];
+    let (mut entries, _) = walk(&design, kinds, &two);
+    let histories = histories(&two);
+    adopt_creations(&mut entries, &heads(&histories), &histories, creations, true)
+}
+
+#[test]
+fn an_unread_item_before_the_new_component_keeps_its_note() {
+    let kinds = vec![
+        bound(0, 3, Some(2)),
+        Kind::NoState,
+        Kind::NoState,
+        bound(1, 3, Some(2)),
+    ];
+    assert!(adopted(&["root", "paste", "create", "part"], kinds, &[2]).is_empty());
+}
+
+#[test]
+fn a_stateless_item_before_the_new_component_is_passed_over() {
+    let kinds = || {
+        vec![
+            bound(0, 3, Some(2)),
+            Kind::NoState,
+            Kind::NoState,
+            bound(1, 3, Some(2)),
+        ]
+    };
+    let names = ["root", "group", "create", "part"];
+    assert_eq!(adopted(&names, kinds(), &[2]), [(2, 0)]);
+    assert!(adopted(&names, kinds(), &[1]).is_empty());
+}
+
+#[test]
+fn a_bound_item_is_not_adopted() {
+    assert!(adopted(&["root", "create", "part"], saved_form(), &[0]).is_empty());
+}
+
+/// Whether the histories `stored` tile through the items of the kinds
+/// `kinds`.
+fn tiles(stored: &[Stored], kinds: Vec<Kind>) -> bool {
+    let names = ["root", "create", "part"];
+    let design = design(&names[..kinds.len()], names[kinds.len() - 1], Vec::new());
+    let (entries, _) = walk(&design, kinds, stored);
+    let histories = histories(stored);
+    tiled(&entries, &heads(&histories), &histories)
+}
+
+#[test]
+fn a_history_whose_first_item_starts_above_its_lowest_state_does_not_tile() {
+    let low = Stored {
+        name: "BREP.part.smbh",
+        states: &[1, 2, 3],
+    };
+    assert!(tiles(&[root(), part()], saved_form()));
+    assert!(!tiles(&[root(), low], saved_form()));
+}
+
+#[test]
+fn an_item_with_no_preceding_state_after_another_does_not_tile() {
+    let kinds = vec![bound(0, 3, Some(2)), Kind::NoState, bound(0, 3, None)];
+    assert!(!tiles(&[root()], kinds));
+}
+
+#[test]
+fn an_unresolved_or_ambiguous_item_breaks_the_tiling() {
+    let ambiguous = Kind::Ambiguous {
+        state: 3,
+        stored: vec![0, 1],
+        previous: Some(2),
+        contested: None,
+    };
+    for kind in [Kind::Unresolved("not placed".to_owned()), ambiguous] {
+        let kinds = vec![bound(0, 3, Some(2)), Kind::NoState, kind];
+        assert!(!tiles(&[root(), part()], kinds));
+    }
+}
+
+#[test]
+fn adoptions_that_pass_the_state_chain_ceiling_are_given_back() {
+    let design = design(&["root", "create", "part"], "part", Vec::new());
+    let two = [root(), part()];
+    let (mut entries, _) = walk(&design, saved_form(), &two);
+    let histories = histories(&two);
+    let heads = heads(&histories);
+    let mut adopted = adopt_creations(&mut entries, &heads, &histories, &[1], true);
+    fit_ceiling(&mut entries, &mut adopted, 3, 3);
+    assert_eq!(adopted, [(1, 0)]);
+    fit_ceiling(&mut entries, &mut adopted, 4, 3);
+    assert!(adopted.is_empty());
+    assert_eq!(entries[1].kind, Kind::NoState);
 }

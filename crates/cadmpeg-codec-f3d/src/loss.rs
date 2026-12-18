@@ -665,8 +665,9 @@ pub(crate) enum F3dLossCode {
     /// state.
     HistoryStateInferred,
     /// The state after a timeline item that creates a component occurrence
-    /// and stores no history state is taken to be the state its histories
-    /// hold after the item before it: the item is taken to change no body.
+    /// and stores no history state is taken to be the state after the
+    /// nearest earlier item that changes a state: the item is taken to
+    /// change no body.
     HistoryComponentCreationStateAssumed,
     /// A sketch whose owner no timeline item lists takes the first place of
     /// the history order because the scope tail stores no state of a listed
