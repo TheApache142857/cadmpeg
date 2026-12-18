@@ -206,7 +206,13 @@ fn adopted(names: &[&str], kinds: Vec<Kind>, creations: &[usize]) -> Vec<(usize,
     let two = [root(), part()];
     let (mut entries, _) = walk(&design, kinds, &two);
     let histories = histories(&two);
-    adopt_creations(&mut entries, &heads(&histories), &histories, creations, true)
+    adopt_creations(
+        &mut entries,
+        &heads(&histories),
+        &histories,
+        creations,
+        true,
+    )
 }
 
 #[test]
@@ -274,9 +280,15 @@ fn an_unresolved_or_ambiguous_item_breaks_the_tiling() {
         previous: Some(2),
         contested: None,
     };
+    let design = design(&["root", "create", "part"], "part", Vec::new());
+    let two = [root(), part()];
+    let histories = histories(&two);
+    let heads = heads(&histories);
     for kind in [Kind::Unresolved("not placed".to_owned()), ambiguous] {
-        let kinds = vec![bound(0, 3, Some(2)), Kind::NoState, kind];
-        assert!(!tiles(&[root(), part()], kinds));
+        let (mut entries, _) = walk(&design, saved_form(), &two);
+        assert!(tiled(&entries, &heads, &histories));
+        entries[2].kind = kind;
+        assert!(!tiled(&entries, &heads, &histories));
     }
 }
 
