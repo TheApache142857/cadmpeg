@@ -2,7 +2,7 @@
 //! The state after an item that creates a component occurrence and stores
 //! no history state, where every history tiles its chain.
 
-use super::super::{adopt_creations, creations_assumed, plan, tiled, Kind};
+use super::super::{adopt_creations, creates_component, creations_assumed, plan, tiled, Kind};
 use super::{bound, design, heads, histories, walk, Stored};
 use crate::loss::F3dLossCode;
 
@@ -168,4 +168,31 @@ fn a_new_component_at_the_current_position_keeps_main_s_reading() {
     let heads = heads(&histories);
     assert!(entries[1].current);
     assert!(adopt_creations(&mut entries, &heads, &histories, &[1], true).is_empty());
+}
+
+fn operation(text: &str) -> cadmpeg_ir::design::feature::FeatureOperation {
+    serde_json::from_str(text).expect("a feature operation")
+}
+
+/// A `Place` of one occurrence whose `f3d:item_kind` source setting is `kind`.
+fn place(kind: &str) -> cadmpeg_ir::design::feature::FeatureOperation {
+    operation(&format!(
+        r#"{{"kind": "place", "value": {{"occurrence": "f3d:model:occurrence#1", "constraints": [], "native_options": {{}}, "source_settings": {{"f3d:item_kind": {{"kind": "text", "value": {{"kind": "literal", "value": "{kind}"}}}}}}}}}}"#
+    ))
+}
+
+#[test]
+fn a_native_or_lowered_new_component_creates_a_component() {
+    assert!(creates_component(&operation(
+        r#"{"kind": "native", "value": {"kind": "f3d:NewComponent", "native_options": {}, "source_settings": {}}}"#
+    )));
+    assert!(creates_component(&place("NewComponent")));
+}
+
+#[test]
+fn another_placement_creates_no_component() {
+    assert!(!creates_component(&place("Component Insert")));
+    assert!(!creates_component(&operation(
+        r#"{"kind": "native", "value": {"kind": "f3d:Paste", "native_options": {}, "source_settings": {}}}"#
+    )));
 }

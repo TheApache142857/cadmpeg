@@ -65,6 +65,7 @@ use cadmpeg_core::decode::{
     u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, ForkOptions, WorkBudget,
 };
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::state_view::ResolvedStateView;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -72,6 +73,7 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -1235,6 +1237,21 @@ fn adopt_creations(
     adopted
 }
 
+/// Whether `operation` is a new-component item: the native
+/// `f3d:NewComponent` item, or the `Place` that the decoder lowers it to.
+fn creates_component(operation: &FeatureOperation) -> bool {
+    match operation {
+        FeatureOperation::Native { kind, .. } => kind.as_str() == "f3d:NewComponent",
+        FeatureOperation::Place(place) => matches!(
+            place
+                .source_settings
+                .get(&cadmpeg_ir::codec_name!("f3d:item_kind")),
+            Some(NativeOption::Text(Dimension::Literal(kind))) if kind.as_str() == "NewComponent"
+        ),
+        _ => false,
+    }
+}
+
 /// One loss for each item of `adopted`, an index into `entries` with the
 /// earlier item whose state the walk gave it.
 fn creations_assumed(
@@ -1772,12 +1789,7 @@ impl<'r> Reader<'r, '_> {
             .filter(|(_, entry)| {
                 self.ir
                     .feature_definition_in(entry.feature, configuration)
-                    .is_ok_and(|definition| {
-                        matches!(
-                            &definition.operation,
-                            FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:NewComponent"
-                        )
-                    })
+                    .is_ok_and(|definition| creates_component(&definition.operation))
             })
             .map(|(index, _)| index)
             .collect()
