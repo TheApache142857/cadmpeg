@@ -1121,6 +1121,7 @@ fn paste_sources(
 pub(super) fn timeline_owned_base_feature(
     ctx: &DecodeContext<'_>,
     stream: View<'_>,
+    records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
     owners: &[TimelineBodyOwner],
     nodes: &PasteNodes,
@@ -1129,7 +1130,7 @@ pub(super) fn timeline_owned_base_feature(
     let mut admitted = None;
     for &owner in owners {
         if let Some(construction) =
-            exact_timeline_owned_base_feature(ctx, stream, scope, owner, nodes)?
+            exact_timeline_owned_base_feature(ctx, stream, records, scope, owner, nodes)?
         {
             admitted = Some((owner, construction));
             break;
@@ -1177,6 +1178,7 @@ pub(super) fn timeline_owned_base_feature(
 pub(super) fn exact_timeline_owned_base_feature(
     ctx: &DecodeContext<'_>,
     stream: View<'_>,
+    records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
     owner: TimelineBodyOwner,
     nodes: &PasteNodes,
@@ -1191,11 +1193,19 @@ pub(super) fn exact_timeline_owned_base_feature(
         parameter_bodies,
         bodies,
         end,
+        typed,
     }) = owned_body_runs::decode(ctx, stream, scope, owner)?
     else {
         return Ok(None);
     };
     let mut source_losses = Vec::new();
+    if typed && !owned_body_runs::records_pair(stream.window(), records, &parameter_bodies, &bodies)
+    {
+        source_losses.push(F3dLossCode::FeatureOwnedBodyPairingAssumed.note(format!(
+            "{} pairs its typed parameter-body and result-body runs by position, and the records of a pair do not name each other (DR-880).",
+            scope.id
+        )));
+    }
     let copy_sources = if owner.keeps_sources {
         let pairs = usize::try_from(scope.reference_count_offset())
             .ok()

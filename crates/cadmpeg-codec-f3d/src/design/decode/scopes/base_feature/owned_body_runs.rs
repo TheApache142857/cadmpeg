@@ -5,6 +5,7 @@ use crate::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::base_feature_result_body_entry as fixed_row;
 use crate::layout::base_feature_result_body_prefix as prefix;
 use crate::layout::timeline_owned_base_feature_typed_body_entry as typed_row;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::base_feature::{local_reference_field, DesignBaseFeatureEntry};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
@@ -15,6 +16,7 @@ pub(super) struct OwnedBodyRuns {
     pub(super) parameter_bodies: Vec<DesignBaseFeatureEntry<u64>>,
     pub(super) bodies: Vec<DesignBaseFeatureEntry<u64>>,
     pub(super) end: usize,
+    pub(super) typed: bool,
 }
 
 pub(super) fn decode(
@@ -70,7 +72,53 @@ pub(super) fn decode(
         parameter_bodies,
         bodies,
         end: rows.position() + cursor,
+        typed,
     }))
+}
+
+/// Whether the records of each pair at the same position of the two runs name
+/// each other as the parameter body and the design body.
+pub(super) fn records_pair(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    parameter_bodies: &[DesignBaseFeatureEntry<u64>],
+    bodies: &[DesignBaseFeatureEntry<u64>],
+) -> bool {
+    let companion = |record: u64| {
+        let start = *records.offsets(u32::try_from(record).ok()?).first()?;
+        companion_body(bytes.get(start..)?)
+    };
+    parameter_bodies.len() == bodies.len()
+        && parameter_bodies.iter().zip(bodies).all(|(first, second)| {
+            companion(first.value)
+                .zip(companion(second.value))
+                .is_some_and(|((one, target), (other, back))| {
+                    one != other && target == second.value && back == first.value
+                })
+        })
+}
+
+/// The property name and the target of a body record whose one property names
+/// the other body record.
+fn companion_body(record: &[u8]) -> Option<(&str, u64)> {
+    let mut at = crate::layout::indexed_design_record_header::LEN;
+    if record.get(at..at.checked_add(9)?)? != [0; 9] || record.get(at + 9) != Some(&1) {
+        return None;
+    }
+    at += 10;
+    if View::u32_le_at(record, at)? != 1 {
+        return None;
+    }
+    let (name, kind_at) = crate::bytes::lp_ascii_strict(record, at + 4, 1..=256)?;
+    let (kind, reference_at) = crate::bytes::lp_ascii_strict(record, kind_at, 1..=256)?;
+    if !matches!(name, "BASEFEAT_PM_BODY_REF" | "BASEFEAT_DM_BODY_REF")
+        || kind != "PassiveRefMetaType"
+    {
+        return None;
+    }
+    let mut end = reference_at;
+    let (target, _) = take_reference(record, &mut end)?.into_local()?;
+    Some((name, target))
 }
 
 fn frame<'a>(

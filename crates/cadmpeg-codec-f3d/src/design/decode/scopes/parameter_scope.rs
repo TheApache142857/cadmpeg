@@ -1450,6 +1450,7 @@ fn decode_header_chunk(
                 Some(owners) => timeline_owned_base_feature(
                     ctx,
                     stream_view,
+                    records,
                     &scope,
                     owners,
                     paste_nodes,

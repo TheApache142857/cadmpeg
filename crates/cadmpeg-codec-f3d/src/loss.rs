@@ -508,6 +508,8 @@ pub(crate) enum F3dLossCode {
     FeatureBodyHistoryOwnerUnresolved,
     /// No single decoded history holds a body, so changes after its last feature are not checked.
     FeatureBodyHistoryUnread,
+    /// The parameter-body and result-body runs of a Base Feature scope pair by position where the body records do not name each other.
+    FeatureOwnedBodyPairingAssumed,
     /// A scope record does not close under the member form that the versions of its base types select.
     FeatureScopeBaseUnread,
     /// The base types of the scopes have versions without a specified member form.
@@ -1924,6 +1926,7 @@ impl F3dLossCode {
             Self::FeatureBodyHistoryIncomplete => "feature.body-history-incomplete",
             Self::FeatureBodyHistoryOwnerUnresolved => "feature.body-history-owner-unresolved",
             Self::FeatureBodyHistoryUnread => "feature.body-history-unread",
+            Self::FeatureOwnedBodyPairingAssumed => "feature.owned-body-pairing-assumed",
             Self::FeatureScopeBaseUnread => "feature.scope-base-unread",
             Self::FeatureScopeBaseVersionAssumed => "feature.scope-base-version-assumed",
             Self::FeatureMeshImportStateAssumed => "feature.mesh-import-state-assumed",
@@ -2995,6 +2998,7 @@ impl F3dLossCode {
             | Self::FeatureEdgeGroupMembersLost
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
+            | Self::FeatureOwnedBodyPairingAssumed
             | Self::FeatureScopeBaseUnread
             | Self::FeatureScopeBaseVersionAssumed
             | Self::FeatureMeshImportStateAssumed
@@ -3685,6 +3689,7 @@ impl F3dLossCode {
             | Self::ParameterOrderBudgetExceeded
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
+            | Self::FeatureOwnedBodyPairingAssumed
             | Self::FeatureScopeBaseUnread
             | Self::FeatureScopeBaseVersionAssumed
             | Self::FeatureMeshImportStateAssumed
