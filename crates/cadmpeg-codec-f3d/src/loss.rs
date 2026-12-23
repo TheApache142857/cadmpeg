@@ -384,8 +384,6 @@ pub(crate) enum F3dLossCode {
     /// unset because the flip word's Aligned vs Opposed sense is unsettled.
     AssemblyGeometricAlignmentNative,
     AssemblyAdditionalOwnerMotionAssumed,
-    AssemblyExtendedTailAssumed,
-    AssemblyExtendedTypedTailAssumed,
     /// A registered `Assemble` scope with a reference in its tail slot that the
     /// version-three grammar does not read; the decoder keeps the scope
     /// without the reference.
@@ -510,7 +508,6 @@ pub(crate) enum F3dLossCode {
     FeatureBodyHistoryOwnerUnresolved,
     /// No single decoded history holds a body, so changes after its last feature are not checked.
     FeatureBodyHistoryUnread,
-    FeatureOwnedBodyPairingAssumed,
     /// A scope record does not close under the member form that the versions of its base types select.
     FeatureScopeBaseUnread,
     /// The base types of the scopes have versions without a specified member form.
@@ -1864,8 +1861,6 @@ impl F3dLossCode {
             Self::AssemblyAdditionalOwnerMotionAssumed => {
                 "assembly.additional-owner-motion-assumed"
             }
-            Self::AssemblyExtendedTailAssumed => "assembly.extended-tail-assumed",
-            Self::AssemblyExtendedTypedTailAssumed => "assembly.extended-typed-tail-assumed",
             Self::AssemblyTailSlotUnverified => "assembly.tail-slot-unverified",
             Self::AssemblyOperandNestedPathRetained => "assembly.operand-nested-path-retained",
             Self::AssemblyLocatorPrefixFrameAssumed => "assembly.locator-prefix-frame-assumed",
@@ -1929,7 +1924,6 @@ impl F3dLossCode {
             Self::FeatureBodyHistoryIncomplete => "feature.body-history-incomplete",
             Self::FeatureBodyHistoryOwnerUnresolved => "feature.body-history-owner-unresolved",
             Self::FeatureBodyHistoryUnread => "feature.body-history-unread",
-            Self::FeatureOwnedBodyPairingAssumed => "feature.owned-body-pairing-assumed",
             Self::FeatureScopeBaseUnread => "feature.scope-base-unread",
             Self::FeatureScopeBaseVersionAssumed => "feature.scope-base-version-assumed",
             Self::FeatureMeshImportStateAssumed => "feature.mesh-import-state-assumed",
@@ -2979,8 +2973,6 @@ impl F3dLossCode {
             | Self::AssemblyGeometricAlignmentNative
             | Self::AssemblyMotionBindingAssumed
             | Self::AssemblyAdditionalOwnerMotionAssumed
-            | Self::AssemblyExtendedTailAssumed
-            | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyTailSlotUnverified
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
@@ -3003,7 +2995,6 @@ impl F3dLossCode {
             | Self::FeatureEdgeGroupMembersLost
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
-            | Self::FeatureOwnedBodyPairingAssumed
             | Self::FeatureScopeBaseUnread
             | Self::FeatureScopeBaseVersionAssumed
             | Self::FeatureMeshImportStateAssumed
@@ -3694,7 +3685,6 @@ impl F3dLossCode {
             | Self::ParameterOrderBudgetExceeded
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
-            | Self::FeatureOwnedBodyPairingAssumed
             | Self::FeatureScopeBaseUnread
             | Self::FeatureScopeBaseVersionAssumed
             | Self::FeatureMeshImportStateAssumed
@@ -4116,8 +4106,6 @@ impl F3dLossCode {
             | Self::AssemblyGeometricAlignmentNative
             | Self::AssemblyMotionBindingAssumed
             | Self::AssemblyAdditionalOwnerMotionAssumed
-            | Self::AssemblyExtendedTailAssumed
-            | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyTailSlotUnverified
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
@@ -4524,8 +4512,6 @@ mod tests {
                 "assembly.geometric-linear-assumed",
                 "assembly.geometric-alignment-native",
                 "assembly.additional-owner-motion-assumed",
-                "assembly.extended-tail-assumed",
-                "assembly.extended-typed-tail-assumed",
                 "assembly.tail-slot-unverified",
                 "assembly.operand-nested-path-retained",
                 "assembly.operand-path-word-assumed",

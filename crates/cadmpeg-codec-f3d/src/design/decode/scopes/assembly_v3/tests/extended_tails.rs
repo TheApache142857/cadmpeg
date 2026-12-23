@@ -161,16 +161,10 @@ fn extended_tails_keep_counted_owners_and_project_unresolved_operands() {
                 &[],
             );
             assert_eq!(projected.joints.len(), 1);
-            assert_eq!(
-                projected.losses.iter().any(|loss| loss.code
-                    == crate::loss::F3dLossCode::AssemblyExtendedTypedTailAssumed.kind()),
-                typed
-            );
             assert!(projected
                 .losses
                 .iter()
-                .any(|loss| loss.code
-                    == crate::loss::F3dLossCode::AssemblyExtendedTailAssumed.kind()));
+                .all(|loss| !loss.code.to_string().contains("tail")));
         }
     }
 }

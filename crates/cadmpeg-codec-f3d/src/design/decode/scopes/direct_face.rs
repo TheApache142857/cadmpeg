@@ -5,6 +5,7 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::parameter_scope::parameter_scope_payload_length;
 use super::point_data::exact_point_data_construction;
+use super::scope_base::{rigid_transform_tail_references, StreamScopeForm};
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::thicken_shell::exact_shell_wall_slots;
@@ -22,20 +23,6 @@ use crate::layout::move_face_typed_marker_one_prologue as typed_face_one;
 use crate::layout::move_face_typed_marker_zero_prologue as typed_face_zero;
 use crate::layout::move_marked_transform_prologue as marked_move;
 use crate::layout::move_marker_one_transform_prologue as extended_move;
-use crate::layout::move_transform_frame_253 as move_frame;
-use crate::layout::move_transform_frame_254 as move_frame_254;
-use crate::layout::move_transform_frame_273 as move_frame_273;
-use crate::layout::move_transform_frame_274 as move_frame_274;
-use crate::layout::move_transform_frame_283 as move_frame_283;
-use crate::layout::move_transform_frame_284 as move_frame_284;
-use crate::layout::move_transform_frame_293 as move_frame_293;
-use crate::layout::move_transform_omitted_matrix_frame_125 as omitted_move_125;
-use crate::layout::move_transform_omitted_matrix_frame_126 as omitted_move_126;
-use crate::layout::move_transform_omitted_matrix_frame_128 as omitted_move_128;
-use crate::layout::move_transform_v3_frame_256 as move_v3_frame_256;
-use crate::layout::move_transform_v3_frame_276 as move_v3_frame_276;
-use crate::layout::move_transform_v3_frame_286 as move_v3_frame_286;
-use crate::layout::move_transform_v3_frame_296 as move_v3_frame_296;
 use crate::layout::rigid_transform_leading_prefix as leading_move;
 use crate::layout::scale_axis_owner_modern_head as scale_axis_modern;
 use crate::layout::scale_axis_owner_prefix as scale_axis;
@@ -64,6 +51,8 @@ use std::collections::HashMap;
 
 const RIGID_TRANSFORM_TYPE_GUID: &str = "84E6245F-1CDC-4FB8-8048-163A85FAD3F0";
 const RIGID_TRANSFORM_TYPE_VERSION: u32 = 2;
+/// Encoded length of sixteen f64 values.
+const MATRIX_LEN: usize = 128;
 const CONSTRUCTION_OPERAND_GROUP_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const RIGID_TRANSFORM_TYPE_VERSION_3: u32 = 3;
 
@@ -416,7 +405,7 @@ pub(super) fn exact_move_face_operation(
         match registration.map(|row| row.version) {
             Some(RIGID_TRANSFORM_TYPE_VERSION_3) => {
                 let breaks =
-                    rigid_transform_rule_breaks(bytes, frame_start, paired, next.form, class_types);
+                    rigid_transform_rule_breaks(bytes, frame_start, paired, &next, class_types);
                 let rank = usize::from(!breaks.is_empty());
                 match &typed_3 {
                     Some((held, _, _)) if *held < rank => {}
@@ -429,7 +418,7 @@ pub(super) fn exact_move_face_operation(
             }
             Some(_) => {
                 let breaks =
-                    rigid_transform_rule_breaks(bytes, frame_start, paired, next.form, class_types);
+                    rigid_transform_rule_breaks(bytes, frame_start, paired, &next, class_types);
                 typed_ambiguous |= typed.replace((next, breaks)).is_some();
             }
             None => unregistered_ambiguous |= unregistered.replace(next).is_some(),
@@ -603,13 +592,16 @@ fn move_transform_at(
                     .references
                     .iter()
                     .any(|reference| !matches!(reference, DesignMoveReference::Null)))
-            || !matches!(
-                frame
-                    .window()
-                    .len()
-                    .checked_sub(form_at.checked_sub(move_frame::FORM)?)?,
-                omitted_move_125::LEN | omitted_move_126::LEN | omitted_move_128::LEN
-            ))
+            || ![RIGID_TRANSFORM_TYPE_VERSION, RIGID_TRANSFORM_TYPE_VERSION_3]
+                .into_iter()
+                .any(|version| {
+                    rigid_transform_tail_references(
+                        frame.window(),
+                        transform_at,
+                        version,
+                        StreamScopeForm::Unstated,
+                    ) == Some(0)
+                }))
     {
         return None;
     }
@@ -732,8 +724,7 @@ fn unique_move_transform<'a>(
                 continue;
             };
             if !rigid_transform_type_matches(bytes, start, class_types)
-                || !rigid_transform_rule_breaks(bytes, start, paired, next.form, class_types)
-                    .is_empty()
+                || !rigid_transform_rule_breaks(bytes, start, paired, &next, class_types).is_empty()
             {
                 continue;
             }
@@ -774,7 +765,7 @@ fn rigid_transform_rule_breaks(
     bytes: &[u8],
     start: usize,
     paired: usize,
-    form: direct_face::DesignMoveForm,
+    operation: &DesignMoveOperation,
     class_types: &HashMap<u32, &SegmentType>,
 ) -> Vec<String> {
     let mut breaks = Vec::new();
@@ -787,35 +778,41 @@ fn rigid_transform_rule_breaks(
             "a class type other than {RIGID_TRANSFORM_TYPE_GUID} version {RIGID_TRANSFORM_TYPE_VERSION} or {RIGID_TRANSFORM_TYPE_VERSION_3}"
         ));
     }
-    let Some(frame_length) = paired.checked_sub(start) else {
-        breaks.push("a paired header before its primary header".to_owned());
+    let stream = StreamScopeForm::of(class_types.values().map(|row| &***row));
+    let matrix = if operation
+        .prefix
+        .as_ref()
+        .is_some_and(|prefix| prefix.matrix_omitted)
+    {
+        0
+    } else {
+        MATRIX_LEN
+    };
+    let references = usize::try_from(operation.transform_offset)
+        .ok()
+        .and_then(|at| at.checked_add(matrix)?.checked_sub(start))
+        .and_then(|at| {
+            rigid_transform_tail_references(
+                bytes.get(start..paired)?,
+                at,
+                version.unwrap_or(RIGID_TRANSFORM_TYPE_VERSION),
+                stream,
+            )
+        });
+    let Some(references) = references else {
+        breaks.push("a tail that does not end at its paired header".to_owned());
         return breaks;
     };
-    let version_3 = version == Some(RIGID_TRANSFORM_TYPE_VERSION_3);
-    let length_form = match frame_length {
-        move_v3_frame_256::LEN | omitted_move_128::LEN if version_3 => {
-            direct_face::DesignMoveForm::Form5
-        }
-        move_v3_frame_276::LEN if version_3 => direct_face::DesignMoveForm::Form1,
-        move_v3_frame_286::LEN if version_3 => direct_face::DesignMoveForm::Form0,
-        move_v3_frame_296::LEN if version_3 => direct_face::DesignMoveForm::Form2,
-        move_frame::LEN | move_frame_254::LEN if !version_3 => direct_face::DesignMoveForm::Form5,
-        move_frame_273::LEN | move_frame_274::LEN if !version_3 => {
-            direct_face::DesignMoveForm::Form1
-        }
-        move_frame_283::LEN | move_frame_284::LEN if !version_3 => {
-            direct_face::DesignMoveForm::Form0
-        }
-        move_frame_293::LEN if !version_3 => direct_face::DesignMoveForm::Form2,
-        _ => {
-            breaks.push(format!("a {frame_length}-byte frame"));
-            return breaks;
-        }
+    let expected = match operation.form {
+        direct_face::DesignMoveForm::Form0 => Some(3),
+        direct_face::DesignMoveForm::Form1 => Some(2),
+        direct_face::DesignMoveForm::Form2 | direct_face::DesignMoveForm::Form5 => Some(0),
+        _ => None,
     };
-    if form != length_form {
+    if expected != Some(references) {
         breaks.push(format!(
-            "form word {} in a {frame_length}-byte frame",
-            u32::from(form)
+            "form word {} with {references} construction references",
+            u32::from(operation.form)
         ));
     }
     breaks
@@ -835,7 +832,7 @@ pub(super) fn marked_move_transform_loss(
     let (_, paired) = records
         .frames(operation.transform_record_index)
         .find(|(at, _)| *at == start)?;
-    let breaks = rigid_transform_rule_breaks(bytes, start, paired, operation.form, class_types);
+    let breaks = rigid_transform_rule_breaks(bytes, start, paired, operation, class_types);
     (!breaks.is_empty()).then(|| {
         crate::loss::F3dLossCode::FeatureMoveTransformAssumed.note(format!(
             "{} scope {} keeps the rigid matrix of its marked transform record {}, which has {} (DR-306).",

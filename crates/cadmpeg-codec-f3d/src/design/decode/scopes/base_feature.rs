@@ -1191,18 +1191,11 @@ pub(super) fn exact_timeline_owned_base_feature(
         parameter_bodies,
         bodies,
         end,
-        typed,
     }) = owned_body_runs::decode(ctx, stream, scope, owner)?
     else {
         return Ok(None);
     };
     let mut source_losses = Vec::new();
-    if typed {
-        source_losses.push(F3dLossCode::FeatureOwnedBodyPairingAssumed.note(format!(
-            "{} pairs its typed parameter-body and result-body runs by position",
-            scope.id
-        )));
-    }
     let copy_sources = if owner.keeps_sources {
         let pairs = usize::try_from(scope.reference_count_offset())
             .ok()

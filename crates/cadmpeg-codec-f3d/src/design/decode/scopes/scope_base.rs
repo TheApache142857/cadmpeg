@@ -284,28 +284,17 @@ impl ScopeBaseBlock {
         let results = cursor.reference()??;
         let slot = if form.slot { cursor.reference()? } else { None };
         let previous_history_at = cursor.at;
-        cursor.skip(4 + 4)?;
-        let duration = View::f64_le_at(bytes, cursor.at)?;
-        if !(duration.is_finite() && duration >= 0.0) {
-            return None;
-        }
-        cursor.skip(8)?;
-        if form.second_epoch {
-            cursor.skip(4)?;
-        }
-        let companion = cursor.reference()??;
-        if form.marker {
-            (*bytes.get(cursor.at)? == 1).then_some(())?;
-            cursor.skip(1)?;
-        }
-        let flags_at = cursor.at;
-        cursor.skip(2)?;
-        let flags = bytes.get(flags_at..cursor.at)?;
+        cursor.skip(4)?;
+        let EvaluationMembers {
+            companion,
+            flags_at,
+            timestamps,
+        } = cursor.evaluation(form)?;
+        let flags = bytes.get(flags_at..flags_at + 2)?;
         let state = bytes.get(state_at..state_at + 3)?;
-        if flags.iter().any(|flag| *flag > 1) || (flags[0] == 0 && *state != [0; 3]) {
+        if flags[0] == 0 && *state != [0; 3] {
             return None;
         }
-        let timestamps = cursor.reference()??;
         let closing = cursor.reference()?;
         cursor.zeros(1)?;
         (cursor.at == bytes.len()).then_some(Self {
@@ -326,6 +315,60 @@ impl ScopeBaseBlock {
             timestamps,
             closing,
         })
+    }
+}
+
+/// The members of the evaluation and item base types, from the evaluation
+/// epoch to the record-timestamp table.
+struct EvaluationMembers {
+    companion: BlockReference,
+    flags_at: usize,
+    timestamps: BlockReference,
+}
+
+/// Null slots and construction references in the tail of a rigid-transform
+/// record of type version 2.
+const RIGID_TRANSFORM_SLOTS: usize = 7;
+/// The slots of type version 3.
+const RIGID_TRANSFORM_SLOTS_3: usize = 9;
+
+/// The number of construction references in the tail at `at` that ends the
+/// rigid-transform record of type version `version` at the end of `bytes`:
+/// two zero bytes, one counted item reference, the nullable slots, the
+/// members of the evaluation and item base types, a null reference and a
+/// reference to the item.
+pub(in crate::design::decode) fn rigid_transform_tail_references(
+    bytes: &[u8],
+    at: usize,
+    version: u32,
+    stream: StreamScopeForm,
+) -> Option<usize> {
+    let slots = match version {
+        2 => RIGID_TRANSFORM_SLOTS,
+        3 => RIGID_TRANSFORM_SLOTS_3,
+        _ => return None,
+    };
+    let read = |form: ScopeBaseForm| {
+        let mut cursor = Cursor { bytes, at };
+        cursor.zeros(2)?;
+        let items = cursor.references()?;
+        let [Some(item)] = items.as_slice() else {
+            return None;
+        };
+        let mut held = 0;
+        for _ in 0..slots {
+            held += usize::from(cursor.reference()?.is_some());
+        }
+        cursor.evaluation(form)?;
+        cursor.zeros(1)?;
+        let closing = cursor.reference()??;
+        (closing.target == item.target && cursor.at == bytes.len()).then_some(held)
+    };
+    match stream {
+        StreamScopeForm::Stated(form) => read(form),
+        StreamScopeForm::Unstated | StreamScopeForm::Unspecified(_) => {
+            ScopeBaseForm::ALL.into_iter().find_map(read)
+        }
     }
 }
 
@@ -380,6 +423,38 @@ impl Cursor<'_> {
             })),
             _ => None,
         }
+    }
+
+    fn evaluation(&mut self, form: ScopeBaseForm) -> Option<EvaluationMembers> {
+        self.skip(4)?;
+        let duration = View::f64_le_at(self.bytes, self.at)?;
+        if !(duration.is_finite() && duration >= 0.0) {
+            return None;
+        }
+        self.skip(8)?;
+        if form.second_epoch {
+            self.skip(4)?;
+        }
+        let companion = self.reference()??;
+        if form.marker {
+            (*self.bytes.get(self.at)? == 1).then_some(())?;
+            self.skip(1)?;
+        }
+        let flags_at = self.at;
+        self.skip(2)?;
+        if self
+            .bytes
+            .get(flags_at..self.at)?
+            .iter()
+            .any(|flag| *flag > 1)
+        {
+            return None;
+        }
+        Some(EvaluationMembers {
+            companion,
+            flags_at,
+            timestamps: self.reference()??,
+        })
     }
 
     fn references(&mut self) -> Option<Vec<Option<BlockReference>>> {

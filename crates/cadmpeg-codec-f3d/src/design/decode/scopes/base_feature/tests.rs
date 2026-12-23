@@ -413,10 +413,7 @@ fn paired_body_to_component_owner_reads_typed_body_runs() {
     );
     let owner = owners[&51][0];
     let (construction, losses) = owned_body_runs(&bytes, &scope, owner).unwrap();
-    assert_eq!(
-        losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>(),
-        [F3dLossCode::FeatureOwnedBodyPairingAssumed.kind()]
-    );
+    assert!(losses.is_empty());
     let mut paste_owner = owner;
     paste_owner.keeps_sources = true;
     let (_, paste_losses) = owned_body_runs(&bytes, &scope, paste_owner).unwrap();
@@ -425,10 +422,7 @@ fn paired_body_to_component_owner_reads_typed_body_runs() {
             .into_iter()
             .map(|loss| loss.code)
             .collect::<Vec<_>>(),
-        [
-            F3dLossCode::FeatureOwnedBodyPairingAssumed.kind(),
-            F3dLossCode::FeaturePasteSourcesUnresolved.kind(),
-        ]
+        [F3dLossCode::FeaturePasteSourcesUnresolved.kind()]
     );
     let DesignBaseFeatureConstruction::TimelineOwnedBodies {
         owner_record,
