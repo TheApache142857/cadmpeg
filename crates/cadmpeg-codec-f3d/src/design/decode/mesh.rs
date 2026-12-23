@@ -18,6 +18,7 @@ use crate::design::decode::meta::{
     DesignPrimaryFrame, TypedPrimaryFrame,
 };
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
+use crate::design::decode::scopes::scope_base::StreamScopeForm;
 use crate::metastream::IndexedRecordOffsets;
 
 use crate::layout::indexed_design_record_header as indexed_header;
@@ -1443,6 +1444,7 @@ fn parse_mesh_scope_record(
             identity.class_tag(),
             u64::try_from(frame.start).ok()?,
             Some(frame.design_type.type_guid.as_str()),
+            StreamScopeForm::of(meta.types.iter()),
         ) {
             Ok(Some(scope)) => scope,
             Ok(None) => return None,
@@ -1655,6 +1657,7 @@ fn typed_frame_map<'a>(
 
 struct MeshOperationContext<'a> {
     bytes: &'a [u8],
+    scope_form: StreamScopeForm,
     records: &'a IndexedRecordOffsets,
     scopes: HashMap<u32, TypedPrimaryFrame<'a>>,
     groups: HashMap<u32, TypedPrimaryFrame<'a>>,
@@ -1713,6 +1716,7 @@ fn mesh_operation_relation(
         scope_identity.class_tag(),
         scope_identity.byte_offset(),
         Some(MESH_CUT_SCOPE_TYPE_GUID),
+        context.scope_form,
     )?
     else {
         return Ok(None);
@@ -2446,6 +2450,7 @@ where
     let body_owner_frames = typed_frame_map(body_owner_candidates, "mesh-body-owner")?;
 
     let operation_context = MeshOperationContext {
+        scope_form: StreamScopeForm::of(meta.types.iter()),
         bytes,
         records,
         scopes: typed_frame_map(

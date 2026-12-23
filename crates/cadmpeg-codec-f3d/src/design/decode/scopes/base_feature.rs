@@ -1385,6 +1385,7 @@ pub(crate) fn flagged_base_feature_body_entities(
     metadata: &crate::metastream::MetaStream,
 ) -> Result<std::collections::HashSet<u64>, CodecError> {
     let records = crate::metastream::IndexedRecordOffsets::build(bytes);
+    let form = super::scope_base::StreamScopeForm::of(metadata.types.iter());
     let mut entities = std::collections::HashSet::new();
     for header in super::parameter_scope::parameter_scope_candidate_headers(bytes, &records)? {
         let type_guid = header
@@ -1402,6 +1403,7 @@ pub(crate) fn flagged_base_feature_body_entities(
             &header.class_tag,
             header.byte_offset,
             type_guid,
+            form,
         )?
         else {
             continue;

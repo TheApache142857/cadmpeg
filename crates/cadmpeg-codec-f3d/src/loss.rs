@@ -511,6 +511,10 @@ pub(crate) enum F3dLossCode {
     /// No single decoded history holds a body, so changes after its last feature are not checked.
     FeatureBodyHistoryUnread,
     FeatureOwnedBodyPairingAssumed,
+    /// A scope record does not close under the member form that the versions of its base types select.
+    FeatureScopeBaseUnread,
+    /// The base types of the scopes have versions without a specified member form.
+    FeatureScopeBaseVersionAssumed,
     /// A mesh import states the current mesh of a body although a scope with no
     /// settled effect names its geometry state.
     FeatureMeshImportStateAssumed,
@@ -1926,6 +1930,8 @@ impl F3dLossCode {
             Self::FeatureBodyHistoryOwnerUnresolved => "feature.body-history-owner-unresolved",
             Self::FeatureBodyHistoryUnread => "feature.body-history-unread",
             Self::FeatureOwnedBodyPairingAssumed => "feature.owned-body-pairing-assumed",
+            Self::FeatureScopeBaseUnread => "feature.scope-base-unread",
+            Self::FeatureScopeBaseVersionAssumed => "feature.scope-base-version-assumed",
             Self::FeatureMeshImportStateAssumed => "feature.mesh-import-state-assumed",
             Self::FeatureDerivedInstanceComponentInsertAssumed => {
                 "feature.derived-instance-component-insert-assumed"
@@ -2998,6 +3004,8 @@ impl F3dLossCode {
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
             | Self::FeatureOwnedBodyPairingAssumed
+            | Self::FeatureScopeBaseUnread
+            | Self::FeatureScopeBaseVersionAssumed
             | Self::FeatureMeshImportStateAssumed
             | Self::FeatureOutputBodyUnbound
             | Self::FeatureOutputStateChainUnbound
@@ -3687,6 +3695,8 @@ impl F3dLossCode {
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
             | Self::FeatureOwnedBodyPairingAssumed
+            | Self::FeatureScopeBaseUnread
+            | Self::FeatureScopeBaseVersionAssumed
             | Self::FeatureMeshImportStateAssumed
             | Self::FeatureOutputBodyUnbound
             | Self::FeatureOutputStateChainUnbound

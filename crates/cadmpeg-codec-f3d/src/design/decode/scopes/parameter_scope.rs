@@ -59,6 +59,7 @@ use super::pattern::exact_circular_pattern_construction_with_owners;
 use super::pattern::exact_rectangular_pattern_construction;
 use super::point_data::exact_work_point_construction;
 use super::replace_face::exact_replace_face_operation;
+use super::scope_base::{is_scope_class, ScopeBaseBlock, StreamScopeForm};
 use super::sheet_metal::exact_base_flange_operation;
 use super::sheet_metal::exact_edge_flange_operation;
 use super::sheet_metal::flange_side;
@@ -261,6 +262,9 @@ struct StreamScopeContext<'a> {
     records: &'a IndexedRecordOffsets,
     stream_types: &'a HashMap<u64, (&'a str, u32)>,
     class_types: &'a HashMap<u32, &'a crate::records::entity_header::SegmentType>,
+    scope_form: StreamScopeForm,
+    /// The class tags of the types with the scope base type.
+    scope_tags: &'a HashSet<u32>,
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,
     body_owners: &'a HashMap<u32, Vec<TimelineBodyOwner>>,
     split_face_frames: &'a [crate::design::decode::meta::DesignPrimaryFrame<'a>],
@@ -414,6 +418,14 @@ fn read_streams(
                 }
             }
         }
+        let type_rows = || class_types.values().map(|row| &***row);
+        let scope_form = StreamScopeForm::of(type_rows());
+        losses.extend(scope_form.version_loss(&entry.name));
+        let scope_tags = class_types
+            .iter()
+            .filter(|(_, row)| is_scope_class(row, type_rows()))
+            .map(|(tag, _)| *tag)
+            .collect::<HashSet<_>>();
         let placement_owners = std::sync::OnceLock::new();
         let stream_ctx = StreamScopeContext {
             scan,
@@ -424,6 +436,8 @@ fn read_streams(
             records: &records,
             stream_types: &stream_types,
             class_types: &class_types,
+            scope_form,
+            scope_tags: &scope_tags,
             axis_classes: &axis_classes,
             body_owners: &body_owners,
             split_face_frames: &split_face_frames,
@@ -565,8 +579,28 @@ fn decode_header_chunk(
             &header.class_tag,
             header.byte_offset,
             type_guid,
+            stream_ctx.scope_form,
         )?
         else {
+            if header
+                .class_tag
+                .as_str()
+                .parse::<u32>()
+                .is_ok_and(|tag| stream_ctx.scope_tags.contains(&tag))
+            {
+                let start = usize::try_from(header.byte_offset)
+                    .map_err(|_| CodecError::malformed("F3D scope offset"))?;
+                losses.extend(
+                    start
+                        .checked_add(11)
+                        .and_then(|after| records.first_at_or_after(after, header.record_index))
+                        .and_then(|paired_at| {
+                            stream_ctx
+                                .scope_form
+                                .unread_loss(bytes, stream, start, paired_at)
+                        }),
+                );
+            }
             if let Some((tail_length, end)) =
                 unparsed_rigid_group_frame(bytes, records, header.record_index, header.byte_offset)
             {
@@ -2181,6 +2215,8 @@ pub(super) const FIXED_TAIL_SECOND_REFERENCE: usize = 30;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScopeTailForm {
+    /// Read by the versions of the base types.
+    Block,
     Fixed,
     Named,
     /// The 76-byte fixed tail with its three references in the typed spelling.
@@ -2370,7 +2406,162 @@ pub(crate) fn parse_parameter_scope(
     class_tag: &crate::records::references::DesignClassTag,
     byte_offset: u64,
 ) -> Result<Option<DesignParameterScope>, CodecError> {
-    parse_parameter_scope_with_type_guid(bytes, records, record_index, class_tag, byte_offset, None)
+    parse_parameter_scope_with_type_guid(
+        bytes,
+        records,
+        record_index,
+        class_tag,
+        byte_offset,
+        None,
+        StreamScopeForm::Unstated,
+    )
+}
+
+/// The family name of a scope in a stream whose type table states no base-type
+/// versions: the one name that a specified tail length or tail form follows.
+fn unversioned_scope_kind(
+    bytes: &[u8],
+    start: usize,
+    paired_at: usize,
+    record_index: u32,
+    type_family: Option<&scope::DesignFeatureKind>,
+    registered_assemble: Option<u32>,
+) -> Option<(usize, usize, usize, ScopeTailForm, usize)> {
+    let registered_boundary_fill = type_family == Some(&scope::DesignFeatureKind::BoundaryFill);
+    let mut fixed_candidate = None;
+    let mut fixed_ambiguous = false;
+    let mut named_candidate = None;
+    let mut named_ambiguous = false;
+    let kind_scan_end = paired_at.checked_sub(72)?;
+    let kind_offsets = (start.checked_add(11)?..paired_at)
+        .rev()
+        .take(590 + 4 + 2 * 256)
+        .rev()
+        .take_while(|at| *at < kind_scan_end);
+    let move_face_frame = type_family.map_or_else(
+        || {
+            kind_offsets.clone().any(|at| {
+                crate::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256).is_some_and(
+                    |(kind_view, _)| {
+                        let kind = kind_view.to_owned_string();
+                        scope_feature_kind(&kind, None) == Some(scope::DesignFeatureKind::MoveFace)
+                    },
+                )
+            })
+        },
+        |family| *family == scope::DesignFeatureKind::MoveFace,
+    );
+    for at in kind_offsets {
+        let Some((kind_view, kind_end)) =
+            crate::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256)
+        else {
+            continue;
+        };
+        let Some(tail_length) = paired_at.checked_sub(kind_end) else {
+            continue;
+        };
+        let kind = kind_view.to_owned_string();
+        let selected = scope_feature_kind(&kind, type_family);
+        let kind = selected
+            .as_ref()
+            .map_or(kind.as_str(), scope::DesignFeatureKind::as_str);
+        if move_face_frame
+            && !at.checked_sub(4).is_some_and(|end| {
+                (start + 11..end).any(|count_at| {
+                    View::u32_le_at(bytes, count_at)
+                        .and_then(|count| usize::try_from(count).ok())
+                        .is_some_and(|count| {
+                            [11, crate::bytes::TYPED_LOCAL_REFERENCE_LEN]
+                                .into_iter()
+                                .any(|stride| {
+                                    scope_reference_table_ends_at(
+                                        kind, start, count_at, count, stride, end,
+                                    )
+                                })
+                        })
+                })
+            })
+        {
+            continue;
+        }
+        let fixed_tail = matches!(tail_length, 72 | 76 | 77 | 78 | 82 | 87 | 88 | 104 | 110)
+            || (kind == "Canvas"
+                && (exact_canvas_scope_tail(bytes.get(kind_end..paired_at)?, record_index)
+                    || exact_typed_canvas_scope_tail(bytes.get(kind_end..paired_at)?)));
+        let fixed_tail = fixed_tail
+            || (kind == "Hole"
+                && reciprocal_hole_tail(bytes.get(kind_end..paired_at)?, record_index).is_some());
+        if fixed_tail
+            && parameter_scope_tail_length_is_valid(kind, tail_length)
+            && fixed_candidate
+                .replace((at, kind_end, tail_length, ScopeTailForm::Fixed, 0))
+                .is_some()
+        {
+            fixed_ambiguous = true;
+        }
+        // A custom label sits after the ordinal and zero word of any tail
+        // form and moves every later offset by two bytes per code unit.
+        let label_units = tail_label(bytes.get(..paired_at)?, kind_end)
+            .map_or(0, |(label, _)| label.encode_utf16().count());
+        let Some(unlabeled_length) = tail_length.checked_sub(label_units * 2) else {
+            continue;
+        };
+        if kind != "Canvas" && typed_scope_previous_history_offset(kind, unlabeled_length).is_some()
+        {
+            let extended = unlabeled_length != typed_tail::LEN;
+            let form = if extended {
+                ScopeTailForm::TypedExtended
+            } else {
+                ScopeTailForm::TypedFixed
+            };
+            if typed_scope_tail(bytes, kind_end, paired_at, extended, label_units).is_some()
+                && fixed_candidate
+                    .replace((at, kind_end, tail_length, form, label_units))
+                    .is_some()
+            {
+                fixed_ambiguous = true;
+            }
+        }
+        let extended_named =
+            kind == "Combine" || (registered_boundary_fill && kind == "BoundaryFill");
+        let named_tail = label_units > 0
+            && tail_length <= 590
+            && (plain_scope_tail(bytes, kind_end, paired_at, None)
+                .is_some_and(|tail| extended_named || tail.references.extra_bytes() == Some(0))
+                || (kind == "Hole"
+                    && named_reciprocal_hole_history(
+                        bytes.get(kind_end..paired_at)?,
+                        record_index,
+                    )
+                    .is_some()));
+        // An unlabeled tail can carry associated references and a closing
+        // reference too (a joint whose second connector is its component's
+        // origin); no fixed length describes it.
+        let named_tail = named_tail
+            || (kind == "Assemble"
+                && label_units == 0
+                && !fixed_tail
+                && tail_length <= 590
+                && plain_scope_tail(bytes, kind_end, paired_at, registered_assemble).is_some_and(
+                    |tail| tail.references.extra_bytes().is_some_and(|extra| extra > 0),
+                ));
+        if named_tail
+            && named_candidate
+                .replace((at, kind_end, tail_length, ScopeTailForm::Named, label_units))
+                .is_some()
+        {
+            named_ambiguous = true;
+        }
+    }
+    if named_ambiguous {
+        None
+    } else if named_candidate.is_some() {
+        named_candidate
+    } else if fixed_ambiguous {
+        None
+    } else {
+        fixed_candidate
+    }
 }
 
 pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
@@ -2380,6 +2571,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
     class_tag: &crate::records::references::DesignClassTag,
     byte_offset: u64,
     type_guid: Option<&str>,
+    form: StreamScopeForm,
 ) -> Result<Option<DesignParameterScope>, CodecError> {
     (|| {
         let start = usize::try_from(byte_offset).ok()?;
@@ -2396,145 +2588,30 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             .then_some(record_index);
         let (paired_class_tag, _) =
             lp_ascii_filtered_view(bytes, paired_at, 3..=3, u8::is_ascii_digit)?;
-        let mut fixed_candidate = None;
-        let mut fixed_ambiguous = false;
-        let mut named_candidate = None;
-        let mut named_ambiguous = false;
-        let kind_scan_end = paired_at.checked_sub(72)?;
-        let kind_offsets = (start.checked_add(11)?..paired_at)
-            .rev()
-            .take(590 + 4 + 2 * 256)
-            .rev()
-            .take_while(|at| *at < kind_scan_end);
-        let move_face_frame = type_family.as_ref().map_or_else(
-            || {
-                kind_offsets.clone().any(|at| {
-                    crate::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256).is_some_and(
-                        |(kind_view, _)| {
-                            let kind = kind_view.to_owned_string();
-                            scope_feature_kind(&kind, None)
-                                == Some(scope::DesignFeatureKind::MoveFace)
-                        },
-                    )
-                })
-            },
-            |family| *family == scope::DesignFeatureKind::MoveFace,
-        );
-        for at in kind_offsets {
-            let Some((kind_view, kind_end)) =
-                crate::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256)
-            else {
-                continue;
-            };
-            let Some(tail_length) = paired_at.checked_sub(kind_end) else {
-                continue;
-            };
-            let kind = kind_view.to_owned_string();
-            let selected = scope_feature_kind(&kind, type_family.as_ref());
-            let kind = selected
-                .as_ref()
-                .map_or(kind.as_str(), scope::DesignFeatureKind::as_str);
-            if move_face_frame
-                && !at.checked_sub(4).is_some_and(|end| {
-                    (start + 11..end).any(|count_at| {
-                        View::u32_le_at(bytes, count_at)
-                            .and_then(|count| usize::try_from(count).ok())
-                            .is_some_and(|count| {
-                                [11, crate::bytes::TYPED_LOCAL_REFERENCE_LEN]
-                                    .into_iter()
-                                    .any(|stride| {
-                                        scope_reference_table_ends_at(
-                                            kind, start, count_at, count, stride, end,
-                                        )
-                                    })
-                            })
-                    })
-                })
-            {
-                continue;
-            }
-            let fixed_tail = matches!(tail_length, 72 | 76 | 77 | 78 | 82 | 87 | 88 | 104 | 110)
-                || (kind == "Canvas"
-                    && (exact_canvas_scope_tail(bytes.get(kind_end..paired_at)?, record_index)
-                        || exact_typed_canvas_scope_tail(bytes.get(kind_end..paired_at)?)));
-            let fixed_tail = fixed_tail
-                || (kind == "Hole"
-                    && reciprocal_hole_tail(bytes.get(kind_end..paired_at)?, record_index)
-                        .is_some());
-            if fixed_tail
-                && parameter_scope_tail_length_is_valid(kind, tail_length)
-                && fixed_candidate
-                    .replace((at, kind_end, tail_length, ScopeTailForm::Fixed, 0))
-                    .is_some()
-            {
-                fixed_ambiguous = true;
-            }
-            // A custom label sits after the ordinal and zero word of any tail
-            // form and moves every later offset by two bytes per code unit.
-            let label_units = tail_label(bytes.get(..paired_at)?, kind_end)
-                .map_or(0, |(label, _)| label.encode_utf16().count());
-            let Some(unlabeled_length) = tail_length.checked_sub(label_units * 2) else {
-                continue;
-            };
-            if kind != "Canvas"
-                && typed_scope_previous_history_offset(kind, unlabeled_length).is_some()
-            {
-                let extended = unlabeled_length != typed_tail::LEN;
-                let form = if extended {
-                    ScopeTailForm::TypedExtended
-                } else {
-                    ScopeTailForm::TypedFixed
-                };
-                if typed_scope_tail(bytes, kind_end, paired_at, extended, label_units).is_some()
-                    && fixed_candidate
-                        .replace((at, kind_end, tail_length, form, label_units))
-                        .is_some()
-                {
-                    fixed_ambiguous = true;
-                }
-            }
-            let extended_named =
-                kind == "Combine" || (registered_boundary_fill && kind == "BoundaryFill");
-            let named_tail = label_units > 0
-                && tail_length <= 590
-                && (plain_scope_tail(bytes, kind_end, paired_at, None).is_some_and(|tail| {
-                    extended_named || tail.references.extra_bytes() == Some(0)
-                }) || (kind == "Hole"
-                    && named_reciprocal_hole_history(
-                        bytes.get(kind_end..paired_at)?,
-                        record_index,
-                    )
-                    .is_some()));
-            // An unlabeled tail can carry associated references and a closing
-            // reference too (a joint whose second connector is its component's
-            // origin); no fixed length describes it.
-            let named_tail = named_tail
-                || (kind == "Assemble"
-                    && label_units == 0
-                    && !fixed_tail
-                    && tail_length <= 590
-                    && plain_scope_tail(bytes, kind_end, paired_at, registered_assemble)
-                        .is_some_and(|tail| {
-                            tail.references.extra_bytes().is_some_and(|extra| extra > 0)
-                        }));
-            if named_tail
-                && named_candidate
-                    .replace((at, kind_end, tail_length, ScopeTailForm::Named, label_units))
-                    .is_some()
-            {
-                named_ambiguous = true;
-            }
-        }
-        let candidate = if named_ambiguous {
-            None
-        } else if named_candidate.is_some() {
-            named_candidate
-        } else if fixed_ambiguous {
-            None
-        } else {
-            fixed_candidate
+        let block = form.read(bytes, start, paired_at);
+        let candidate = match (&block, form) {
+            (Some(block), _) => Some((
+                block.kind_at,
+                block.kind_end,
+                paired_at.checked_sub(block.kind_end)?,
+                ScopeTailForm::Block,
+                block
+                    .label
+                    .as_ref()
+                    .map_or(0, |label| label.encode_utf16().count()),
+            )),
+            (None, StreamScopeForm::Unstated) => unversioned_scope_kind(
+                bytes,
+                start,
+                paired_at,
+                record_index,
+                type_family.as_ref(),
+                registered_assemble,
+            ),
+            (None, _) => None,
         };
         let (kind_at, kind_end, tail_length, tail_form, label_units) = candidate?;
+        let block = block.filter(|_| tail_form == ScopeTailForm::Block);
         let (kind_text, confirmed_kind_end) = lp_utf16_bounded(bytes, kind_at, 1..=256)?;
         if confirmed_kind_end != kind_end {
             return None;
@@ -2574,14 +2651,33 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         let typed_references = matches!(
             tail_form,
             ScopeTailForm::TypedFixed | ScopeTailForm::TypedExtended
-        ) || typed_canvas;
+        ) || block.as_ref().map_or(typed_canvas, ScopeBaseBlock::typed);
         let stride = if typed_references {
             crate::bytes::TYPED_LOCAL_REFERENCE_LEN
         } else {
             11
         };
-        let mut reference_table = None;
-        for count_at in start + 11..reference_table_end {
+        let mut reference_table = match &block {
+            Some(block)
+                if !block.references.is_empty() || kind == scope::DesignFeatureKind::MoveFace =>
+            {
+                let mut members = Vec::new();
+                let mut offsets = Vec::new();
+                for reference in &block.references {
+                    let reference = reference.as_ref()?;
+                    members.push(reference.target);
+                    offsets.push(u64_from_index(reference.at.checked_add(1)?));
+                }
+                Some((block.reference_count_at, members, offsets))
+            }
+            _ => None,
+        };
+        let scan = if block.is_some() {
+            0..0
+        } else {
+            start + 11..reference_table_end
+        };
+        for count_at in scan {
             let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
             if !scope_reference_table_ends_at(
                 kind.as_str(),
@@ -2683,14 +2779,17 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         let (reference_count_at, reference_members, reference_member_offsets) = &reference_table;
         let tail = bytes.get(kind_end..paired_at)?;
         let thread_companion = (kind == scope::DesignFeatureKind::Thread
-            && tail_form == ScopeTailForm::Fixed)
-            .then(|| super::thread::hole_companion_tail(tail, record_index))
-            .flatten();
+            && (tail_form == ScopeTailForm::Fixed || block.is_some() && label.is_none()))
+        .then(|| super::thread::hole_companion_tail(tail, record_index))
+        .flatten();
         let reciprocal_hole_history = match (&kind, tail_form) {
             (scope::DesignFeatureKind::Hole, ScopeTailForm::Named) => {
                 named_reciprocal_hole_history(tail, record_index)
             }
-            (scope::DesignFeatureKind::Hole, ScopeTailForm::Fixed) => {
+            (scope::DesignFeatureKind::Hole, ScopeTailForm::Block) if label.is_some() => {
+                named_reciprocal_hole_history(tail, record_index)
+            }
+            (scope::DesignFeatureKind::Hole, ScopeTailForm::Fixed | ScopeTailForm::Block) => {
                 reciprocal_hole_tail(tail, record_index)
             }
             _ => None,
@@ -2699,6 +2798,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             .or_else(|| thread_companion.map(|companion| companion.previous_history_state));
         let previous_history_state_id_offset = companion_history
             .or_else(|| match tail_form {
+                ScopeTailForm::Block => block.as_ref()?.previous_history_at.checked_sub(kind_end),
                 ScopeTailForm::Named => named.as_ref().map(|named| named.previous_history_state_id),
                 ScopeTailForm::TypedFixed | ScopeTailForm::TypedExtended => {
                     typed_scope_previous_history_offset(
@@ -2722,6 +2822,12 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             .and_then(|offset| kind_end.checked_add(offset));
         let tail_flags = match tail_form {
             _ if companion_history.is_some() => None,
+            ScopeTailForm::Block => block.as_ref().and_then(|block| {
+                Some(TailStateAt {
+                    state: block.state_at.checked_sub(kind_end)?,
+                    flags: block.flags_at.checked_sub(kind_end)?,
+                })
+            }),
             ScopeTailForm::Named => named.as_ref().map(|named| named.state),
             ScopeTailForm::TypedFixed | ScopeTailForm::TypedExtended => typed_scope_tail(
                 bytes,
@@ -2779,6 +2885,10 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         });
         let named_references = named
             .map(|named| named.references)
+            .or_else(|| {
+                let block = block.as_ref().filter(|_| label.is_some())?;
+                block.plain_references()
+            })
             .filter(|references| references.extra_bytes().is_some_and(|extra| extra > 0));
         let previous_history_state_id = previous_history_state_id_offset.and_then(|offset| {
             match View::u32_le_at(bytes, offset)? {

@@ -3749,6 +3749,15 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
 /// Reference-table entry width of a scope draft: 11 for plain references or
 /// 51 for typed references. The last entry's target is followed by the rest
 /// of its reference, the u32 history-state identity, and the kind length.
+/// The shortest encoding of the tail members before the preceding
+/// history-state identity: the ordinal, a zero word, an empty label, an empty
+/// list, three state bytes and one plain reference.
+const LEAST_TAIL_BEFORE_PREVIOUS_HISTORY: usize = 4 + 4 + 4 + 4 + 3 + 11;
+/// The shortest encoding of the members from the preceding history-state
+/// identity: it and one epoch, the duration, two plain references with two
+/// flags between them, a null reference and a zero byte.
+const LEAST_TAIL_FROM_PREVIOUS_HISTORY: usize = 4 + 4 + 8 + 11 + 2 + 11 + 1 + 1;
+
 fn reference_table_stride(draft: &DesignParameterScopeDraft) -> Option<usize> {
     let last = draft.reference_members.offsets().next_back()?;
     let count = u64_from_index(draft.reference_members.len());
@@ -3852,9 +3861,6 @@ impl DesignParameterScope {
             DesignScopePayload::BoundaryFill(value) => value.named_tail.as_ref(),
             _ => None,
         };
-        let extra_bytes = named_tail
-            .map_or(Some(0), DesignNamedScopeReferences::extra_bytes)
-            .ok_or_else(|| fail("named_tail"))?;
         if named_tail.is_some() && draft.label.is_none() {
             return Err(fail("named_tail/label"));
         }
@@ -3866,57 +3872,9 @@ impl DesignParameterScope {
             || (draft.reference_members.is_empty()
                 && kind == "As-built"
                 && tail == crate::layout::typed_reference_parameter_scope_tail::LEN);
-        let typed_canvas =
-            typed && kind == "Canvas" && tail == crate::layout::canvas_scope_typed_tail::LEN;
-        let mut named_hole_history = None;
-        let mut labeled_previous_history = None;
         if let Some(label) = &draft.label {
             let units = label.value.encode_utf16().count();
             let label_bytes = units * 2;
-            if kind == "Hole" {
-                named_hole_history = crate::records::feature::scope_layout::named_reciprocal_hole_previous_history_offset(
-                    tail, units,
-                );
-            }
-            labeled_previous_history = named_hole_history.or_else(|| {
-                if typed {
-                    tail.checked_sub(label_bytes)
-                    .and_then(|unlabeled| {
-                        crate::records::feature::scope_layout::typed_scope_previous_history_offset(
-                            kind, unlabeled,
-                        )
-                    })
-                    .and_then(|relative| relative.checked_add(label_bytes))
-                } else {
-                    let plain_78 = named_scope_tail::LEN
-                        .checked_add(label_bytes)
-                        .and_then(|base| base.checked_add(extra_bytes));
-                    let plain_77 =
-                        (extra_bytes == 0).then_some(named_scope_tail::LEN - 1 + label_bytes);
-                    (plain_78 == Some(tail) || plain_77 == Some(tail))
-                        .then(|| {
-                            named_tail.map_or(
-                                Some(0),
-                                DesignNamedScopeReferences::bytes_before_previous_history_state_id,
-                            )
-                        })
-                        .flatten()
-                        .and_then(|extra| {
-                            named_scope_tail::PREVIOUS_HISTORY_STATE_ID
-                                .checked_add(label_bytes)?
-                                .checked_add(extra)
-                        })
-                }
-            });
-            let expected_offset = labeled_previous_history.and_then(|relative| {
-                draft
-                    .feature_ordinal_offset
-                    .checked_add(u64_from_index(relative))
-            });
-            let history_layout_holds = expected_offset.is_some()
-                && (draft.previous_history_state_id_offset == expected_offset
-                    || (named_hole_history.is_none()
-                        && draft.previous_history_state_id_offset.is_none()));
             if units == 0
                 || units > 256
                 || label.value.chars().any(char::is_control)
@@ -3924,7 +3882,6 @@ impl DesignParameterScope {
                     .feature_ordinal_offset
                     .checked_add(u64_from_index(named_scope_tail::ASSOCIATED_COUNT))
                     != Some(label.offset)
-                || !history_layout_holds
                 || named_tail.is_some_and(|references| {
                     label
                         .offset
@@ -3942,78 +3899,31 @@ impl DesignParameterScope {
         {
             return Err(fail("silhouette_split_operation/reference_members"));
         }
-        if typed && (named_tail.is_some() || named_hole_history.is_some()) {
+        if typed && named_tail.is_some() {
             return Err(fail("named_tail/reference_members"));
         }
-        let tail_valid = if typed_canvas
-            || named_tail.is_some()
-            || labeled_previous_history.is_some()
+        let label_bytes = draft
+            .label
+            .as_ref()
+            .map_or(0, |label| label.value.encode_utf16().count() * 2);
+        if tail
+            < LEAST_TAIL_BEFORE_PREVIOUS_HISTORY + label_bytes + LEAST_TAIL_FROM_PREVIOUS_HISTORY
         {
-            true
-        } else if typed {
-            crate::records::feature::scope_layout::typed_scope_previous_history_offset(kind, tail)
-                .is_some()
-        } else {
-            crate::records::feature::scope_layout::parameter_scope_tail_length_is_valid(kind, tail)
-        };
-        if !tail_valid {
-            return Err(fail("feature_ordinal_offset/kind"));
+            return Err(fail("feature_ordinal_offset/paired_byte_offset"));
         }
         match draft.previous_history_state_id_offset {
             None if draft.previous_history_state_id.is_none() => {}
-            Some(offset) => {
-                let relatives = if typed_canvas {
-                    Vec::new()
-                } else if let Some(relative) = labeled_previous_history {
-                    vec![relative]
-                } else if typed {
-                    crate::records::feature::scope_layout::typed_scope_previous_history_offset(
-                        kind, tail,
-                    )
-                    .into_iter()
-                    .collect()
-                } else if kind == "As-built" && draft.reference_members.is_empty() {
-                    crate::records::feature::scope_layout::OrdinaryRigidGroupTail::previous_history_offsets(tail)
-                        .collect()
-                } else {
-                    [false, true]
-                        .into_iter()
-                        .filter_map(|second_tail_reference| {
-                            crate::records::feature::scope_layout::parameter_scope_previous_history_offset(
-                                kind,
-                                tail,
-                                second_tail_reference,
-                            )
-                        })
-                        .chain((kind == "Assemble").then(|| {
-                            crate::records::feature::scope_layout::assemble_short_closing_previous_history_offset(tail)
-                        }).flatten())
-                        .collect()
-                };
-                if relatives.is_empty() {
-                    return Err(fail("previous_history_state_id_offset"));
-                }
-                // A scope that commits no state of its own can still record
-                // the state it follows.
-                if !relatives.iter().any(|relative| {
-                    draft
-                        .feature_ordinal_offset
-                        .checked_add(u64_from_index(*relative))
-                        == Some(offset)
-                }) || (draft.history_state_id.is_some()
-                    && draft.previous_history_state_id.is_none()
-                    && !(kind == "Hole"
-                        && ((!typed
-                            && draft.label.is_none()
-                            && matches!(tail, 98 | 108 | 109 | 110 | 119 | 120))
-                            || named_hole_history.is_some())))
-                {
-                    return Err(fail(
-                        "previous_history_state_id_offset/history_state_id/previous_history_state_id",
-                    ));
-                }
-            }
-            None => {
+            Some(offset)
+                if draft
+                    .feature_ordinal_offset
+                    .checked_add(u64_from_index(
+                        LEAST_TAIL_BEFORE_PREVIOUS_HISTORY + label_bytes,
+                    ))
+                    .is_some_and(|least| least <= offset)
+                    && offset
+                        .checked_add(u64_from_index(LEAST_TAIL_FROM_PREVIOUS_HISTORY))
+                        .is_some_and(|end| end <= draft.paired_byte_offset) => {}
+            _ => {
                 return Err(fail(
                     "previous_history_state_id_offset/previous_history_state_id",
                 ));
