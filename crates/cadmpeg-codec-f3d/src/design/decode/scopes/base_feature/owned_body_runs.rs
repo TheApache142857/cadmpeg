@@ -162,3 +162,65 @@ fn read_typed_entry(bytes: &[u8], cursor: &mut usize) -> Option<DesignBaseFeatur
         field,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{records_pair, DesignBaseFeatureEntry};
+    use crate::metastream::IndexedRecordOffsets;
+    use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
+    use crate::test_support::{indexed_header, typed_local_reference};
+
+    const PM: &str = "BASEFEAT_PM_BODY_REF";
+    const DM: &str = "BASEFEAT_DM_BODY_REF";
+
+    #[test]
+    fn body_runs_pair_when_the_records_of_each_pair_name_each_other() {
+        let pairs = |rows: &[(u32, &str, &str, u32)]| {
+            let mut bytes = Vec::new();
+            for (index, name, kind, target) in rows {
+                indexed_header(&mut bytes, *b"302", *index);
+                bytes.extend_from_slice(&[0; 9]);
+                bytes.push(1);
+                bytes.extend_from_slice(&1_u32.to_le_bytes());
+                for text in [name, kind] {
+                    bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
+                    bytes.extend_from_slice(text.as_bytes());
+                }
+                typed_local_reference(&mut bytes, u64::from(*target), BODY_PRESENTATION_TYPE_GUID);
+            }
+            let run = |values: [u64; 2]| {
+                values.map(|value| DesignBaseFeatureEntry {
+                    value,
+                    offset: 0,
+                    field: [0; 6],
+                })
+            };
+            records_pair(
+                &bytes,
+                &IndexedRecordOffsets::build(&bytes),
+                &run([71, 72]),
+                &run([61, 62]),
+            )
+        };
+        const KIND: &str = "PassiveRefMetaType";
+        let named = [
+            (71, PM, KIND, 61),
+            (72, DM, KIND, 62),
+            (61, DM, KIND, 71),
+            (62, PM, KIND, 72),
+        ];
+        assert!(pairs(&named));
+        for (at, row) in [
+            (0, (71, PM, KIND, 62)),
+            (2, (61, DM, KIND, 72)),
+            (2, (61, PM, KIND, 71)),
+            (1, (72, "BASEFEAT_BODY_REF", KIND, 62)),
+            (1, (72, DM, "StrongRefMetaType", 62)),
+        ] {
+            let mut rows = named;
+            rows[at] = row;
+            assert!(!pairs(&rows), "{row:?}");
+        }
+        assert!(!pairs(&named[..3]));
+    }
+}

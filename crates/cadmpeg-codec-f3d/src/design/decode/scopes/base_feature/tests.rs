@@ -332,6 +332,7 @@ fn owned_body_runs(
         exact_timeline_owned_base_feature(
             ctx,
             View::over_retained(bytes),
+            &crate::metastream::IndexedRecordOffsets::build(bytes),
             scope,
             owner,
             &PasteNodes::default(),
@@ -413,7 +414,10 @@ fn paired_body_to_component_owner_reads_typed_body_runs() {
     );
     let owner = owners[&51][0];
     let (construction, losses) = owned_body_runs(&bytes, &scope, owner).unwrap();
-    assert!(losses.is_empty());
+    assert_eq!(
+        losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>(),
+        [F3dLossCode::FeatureOwnedBodyPairingAssumed.kind()]
+    );
     let mut paste_owner = owner;
     paste_owner.keeps_sources = true;
     let (_, paste_losses) = owned_body_runs(&bytes, &scope, paste_owner).unwrap();
@@ -422,7 +426,10 @@ fn paired_body_to_component_owner_reads_typed_body_runs() {
             .into_iter()
             .map(|loss| loss.code)
             .collect::<Vec<_>>(),
-        [F3dLossCode::FeaturePasteSourcesUnresolved.kind()]
+        [
+            F3dLossCode::FeatureOwnedBodyPairingAssumed.kind(),
+            F3dLossCode::FeaturePasteSourcesUnresolved.kind(),
+        ]
     );
     let DesignBaseFeatureConstruction::TimelineOwnedBodies {
         owner_record,
@@ -565,6 +572,7 @@ fn owned_with_losses(
         timeline_owned_base_feature(
             ctx,
             View::over_retained(bytes),
+            &crate::metastream::IndexedRecordOffsets::build(bytes),
             scope,
             owners,
             nodes,

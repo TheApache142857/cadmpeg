@@ -471,3 +471,6 @@ impl Cursor<'_> {
         Some(out)
     }
 }
+
+#[cfg(test)]
+mod tests;
