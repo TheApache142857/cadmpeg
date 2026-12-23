@@ -64,7 +64,7 @@ anchor = "The 51-byte body reference stores marker"
 
 [[record]]
 name = "named_parameter_scope_tail"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/scope_base.rs"
 kind = "byte"
 section = "3.1"
 anchor = "A named `Combine` tail also has a marked-reference form."
