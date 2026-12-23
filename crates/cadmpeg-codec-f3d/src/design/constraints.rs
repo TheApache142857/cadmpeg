@@ -260,8 +260,9 @@ pub(crate) fn project_sketch_constraints(
             }))
         };
     let mut constraints = Vec::new();
-    for (point, entity) in fixed_points(points, entities) {
-        let Some(entity) = entity else {
+    let by_record = entities_by_record(entities);
+    for point in fixed_points(points) {
+        let Some(entity) = by_record.get(point.id.as_str()) else {
             continue;
         };
         constraints.push(SketchConstraint {
@@ -1004,34 +1005,61 @@ fn nurbs_poles_match(
     }
 }
 
-/// Each point of `points` that has the form of a fixed point, with the planar
-/// sketch entity of `entities` that it projects to.
-fn fixed_points<'a>(
-    points: &'a [SketchPoint],
-    entities: &'a [crate::design::sketches::SketchEntity],
-) -> impl Iterator<
-    Item = (
-        &'a SketchPoint,
-        Option<&'a crate::design::sketches::SketchEntity>,
-    ),
-> {
-    points
-        .iter()
-        .filter(|point| point.fixed_form())
-        .map(move |point| {
-            let entity = native_stream(&point.id).and_then(|_| {
-                entities
-                    .iter()
-                    .find(|entity| entity.native_ref.as_deref() == Some(point.id.as_str()))
-            });
-            (point, entity)
+/// The points of `points` that set flag lane 3 and clear lane 5 and are the
+/// origin of their sketch: the first point of an owner of which no point sets
+/// lane 5, at the coordinates zero.
+fn unmarked_origins(points: &[SketchPoint]) -> std::collections::BTreeSet<&str> {
+    let mut owners = std::collections::BTreeMap::<(&str, u32), (&SketchPoint, bool)>::new();
+    for point in points {
+        let (Some(stream), Some(owner)) = (native_stream(&point.id), point.owner_reference) else {
+            continue;
+        };
+        let marked = point.stored_flags().get(5) == Some(&true);
+        let (first, any_marked) = owners.entry((stream, owner)).or_insert((point, false));
+        if point.record_index < first.record_index {
+            *first = point;
+        }
+        *any_marked |= marked;
+    }
+    owners
+        .into_values()
+        .filter(|(first, any_marked)| {
+            !any_marked
+                && first.fixed_lane()
+                && first.coordinates().u == 0.0
+                && first.coordinates().v == 0.0
+                && first.depth() == 0.0
         })
+        .map(|(first, _)| first.id.as_str())
+        .collect()
 }
 
-/// A Fixed relation for each point of `points` of the fixed form that sets
-/// no flag lane but lane 3, that no relation of `relations` names in either
-/// member run, and that projects to a point of a spatial sketch of
-/// `entities` that no relation or dimension of `constraints` uses.
+/// Each fixed point of `points`: a point that sets flag lane 3, clears lane 5,
+/// and is not the unmarked origin of its sketch.
+fn fixed_points(points: &[SketchPoint]) -> impl Iterator<Item = &SketchPoint> {
+    let origins = unmarked_origins(points);
+    points
+        .iter()
+        .filter(move |point| point.fixed_lane() && !origins.contains(point.id.as_str()))
+}
+
+/// The entities of `entities` by the native record that they project.
+fn entities_by_record(
+    entities: &[crate::design::sketches::SketchEntity],
+) -> std::collections::BTreeMap<&str, &crate::design::sketches::SketchEntity> {
+    let mut records = std::collections::BTreeMap::new();
+    for entity in entities {
+        if let Some(record) = entity.native_ref.as_deref() {
+            records.entry(record).or_insert(entity);
+        }
+    }
+    records
+}
+
+/// A Fixed relation for each fixed point of `points` that no relation of
+/// `relations` names in either member run, and that projects to a point of a
+/// spatial sketch of `entities` that no relation or dimension of
+/// `constraints` uses.
 pub(crate) fn spatial_fixed_point_constraints(
     points: &[SketchPoint],
     relations: &[SketchRelation],
@@ -1072,16 +1100,9 @@ pub(crate) fn spatial_fixed_point_constraints(
                 .map(|member| (stream, member.reference.record_index())),
         );
     }
-    points
-        .iter()
+    fixed_points(points)
         .filter(|point| {
-            point.fixed_form()
-                && point
-                    .stored_flags()
-                    .iter()
-                    .enumerate()
-                    .all(|(lane, set)| *set == (lane == 3))
-                && !named.contains(point.id.as_str())
+            !named.contains(point.id.as_str())
                 && native_stream(&point.id)
                     .is_some_and(|stream| !members.contains(&(stream, point.record_index)))
         })
@@ -1131,11 +1152,10 @@ fn point_operands(
     }
 }
 
-/// The losses of the points of `points` that set flag lane 3, per stream: one
-/// for the points of the fixed form that project to a planar sketch entity of
-/// `entities`, or that state a Fixed relation of `spatial`, one for the other
-/// points of that form, and one for the points that set lane 3 and clear
-/// lane 5 outside it.
+/// The losses of the points of `points` that set flag lane 3 and clear lane 5,
+/// per stream: one for the fixed points that project to a planar sketch entity
+/// of `entities`, or that state a Fixed relation of `spatial`, one for the
+/// other fixed points, and one for the unmarked origins.
 pub(crate) fn fixed_point_losses(
     points: &[SketchPoint],
     entities: &[crate::design::sketches::SketchEntity],
@@ -1155,31 +1175,31 @@ pub(crate) fn fixed_point_losses(
         .filter_map(|constraint| constraint.native_ref.as_deref())
         .collect::<std::collections::BTreeSet<_>>();
     let mut counts = std::collections::BTreeMap::<&str, [usize; 3]>::new();
-    for (point, entity) in fixed_points(points, entities) {
-        let projected = entity.is_some() || stated.contains(point.id.as_str());
+    let by_record = entities_by_record(entities);
+    for point in fixed_points(points) {
+        let id = point.id.as_str();
+        let projected = by_record.contains_key(id) || stated.contains(id);
         counts.entry(stream(point)).or_default()[usize::from(!projected)] += 1;
     }
-    for point in points
-        .iter()
-        .filter(|point| point.fixed_lane_outside_form())
-    {
-        counts.entry(stream(point)).or_default()[2] += 1;
+    for origin in unmarked_origins(points) {
+        let stream = native_stream(origin).unwrap_or(crate::ids::DEFAULT_STREAM);
+        counts.entry(stream).or_default()[2] += 1;
     }
     let mut losses = Vec::new();
-    for (stream, [projected, unprojected, outside]) in counts {
+    for (stream, [projected, unprojected, origins]) in counts {
         if projected != 0 {
             losses.push(crate::loss::F3dLossCode::SketchFixedPointAssumed.note(format!(
-                "{projected} sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point; each projects to a planar sketch entity, or to a point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses, is read as a fixed point, and states a Fixed relation."
+                "{projected} sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5; each projects to a planar sketch entity, or to a point of a spatial sketch that no relation names and that no stated relation or dimension uses, is assumed to be a fixed point, and states a Fixed relation."
             )));
         }
         if unprojected != 0 {
             losses.push(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note(format!(
-                "{unprojected} sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point but project to no planar sketch entity and to no point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses; the reader emits no Fixed relation for them."
+                "{unprojected} sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 but project to no planar sketch entity and to no point of a spatial sketch that no relation names and that no stated relation or dimension uses; the reader emits no Fixed relation for them."
             )));
         }
-        if outside != 0 {
+        if origins != 0 {
             losses.push(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note(format!(
-                "{outside} sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point; the reader emits no Fixed relation for them, and their native flags keep lane 3."
+                "{origins} sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 and are the first point of a sketch without a point that sets lane 5, at its zero coordinates; each is assumed to be the origin of its sketch, the reader emits no Fixed relation for it, and its native flags keep lane 3."
             )));
         }
     }

@@ -165,8 +165,8 @@ pub(crate) enum F3dLossCode {
     /// A construction tracking path has no matching indexed type registration.
     ConstructionTrackingPathUntyped,
     ConstructionClosingFlagAssumed,
-    /// Sketch points with the record form and flags of a fixed point that
-    /// project to a planar sketch entity are read as fixed points.
+    /// Sketch points that set flag lane 3 and clear lane 5 and that project to
+    /// a sketch entity are assumed to be fixed points.
     SketchFixedPointAssumed,
     /// Sketch curves with construction value `2`, or whose base members do not
     /// have the layout of their base-type version, are read as profile geometry.
@@ -956,12 +956,12 @@ pub(crate) enum F3dLossCode {
     SketchFixedLineUnprojected,
     /// A spatial sketch's closed-profile search stopped at a local cap.
     SketchProfileSearchCapped,
-    /// Sketch points with the record form and flags of a fixed point project
-    /// to no planar sketch entity, so the reader emits no Fixed relation for
-    /// them.
+    /// Sketch points set flag lane 3 and clear lane 5 but project to no sketch
+    /// entity that can hold a Fixed relation, so the reader emits none.
     SketchFixedPointUnprojected,
-    /// Sketch points set flag lane 3 and clear lane 5 without the form of a
-    /// fixed point, so the reader emits no Fixed relation for them.
+    /// Sketch points set flag lane 3 and clear lane 5 and are assumed to be the
+    /// origin of a sketch that marks no origin, so the reader emits no Fixed
+    /// relation for them.
     SketchFixedLaneUnassigned,
     /// Non-construction sketch curves form no closed profile loop.
     SketchCurveUnprofiled,

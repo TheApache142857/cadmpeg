@@ -962,10 +962,21 @@ fn fixed_lane_point(
     genesis_lane_point(scope, record_index, lanes, entity_genesis)
 }
 
-/// A point of the fixed record form, genesis `2`, that sets the flag lanes
-/// `lanes`.
+/// A point that sets the flag lanes `lanes`.
 fn lane_point(scope: &str, record_index: u32, lanes: &[usize]) -> SketchPoint {
     genesis_lane_point(scope, record_index, lanes, Some(2))
+}
+
+/// A point of the sketch container `owner` at the zero coordinates that sets
+/// the flag lanes `lanes`.
+fn zero_point(scope: &str, record_index: u32, owner: u32, lanes: &[usize]) -> SketchPoint {
+    placed_lane_point(
+        scope,
+        record_index,
+        (owner, Point2::new(0.0, 0.0)),
+        lanes,
+        None,
+    )
 }
 
 fn genesis_lane_point(
@@ -974,11 +985,33 @@ fn genesis_lane_point(
     lanes: &[usize],
     entity_genesis: Option<u64>,
 ) -> SketchPoint {
+    let position = Point2::new(f64::from(record_index), 1.0);
+    placed_lane_point(scope, record_index, (42, position), lanes, entity_genesis)
+}
+
+fn placed_lane_point(
+    scope: &str,
+    record_index: u32,
+    (owner, position): (u32, Point2),
+    lanes: &[usize],
+    entity_genesis: Option<u64>,
+) -> SketchPoint {
+    let place = (owner, position, 0.0);
+    deep_lane_point(scope, record_index, place, lanes, entity_genesis)
+}
+
+fn deep_lane_point(
+    scope: &str,
+    record_index: u32,
+    (owner, position, depth): (u32, Point2, f64),
+    lanes: &[usize],
+    entity_genesis: Option<u64>,
+) -> SketchPoint {
     let mut record_form = SketchPointRecordForm::version11(
         u64::from(record_index),
         SketchPointClosure::Selector2State1,
         entity_genesis,
-        0.0,
+        depth,
     );
     if let SketchPointRecordForm::Version11 { flags, .. } = &mut record_form {
         for lane in lanes {
@@ -988,7 +1021,7 @@ fn genesis_lane_point(
     SketchPoint::try_from(SketchPointDraft {
         id: format!("{scope}:sketch-point#{record_index}"),
         record_index,
-        owner_reference: Some(42),
+        owner_reference: Some(owner),
         geometry_group: None,
         class_tag: DesignClassTag::try_from("256".to_owned()).unwrap(),
         byte_offset: u64::from(record_index),
@@ -998,7 +1031,7 @@ fn genesis_lane_point(
         },
         record_form,
         paired_reference: 0,
-        coordinates: Point2::new(f64::from(record_index), 1.0),
+        coordinates: position,
     })
     .unwrap()
 }
@@ -1046,7 +1079,7 @@ fn a_fixed_point_that_projects_states_a_fixed_relation_and_its_assumed_loss() {
     assert_eq!(assumed.code, F3dLossCode::SketchFixedPointAssumed.kind());
     assert!(assumed
         .message
-        .starts_with(&format!("1 sketch point(s) in {scope} have the form")));
+        .starts_with(&format!("1 sketch point(s) in {scope} store")));
 }
 
 #[test]
@@ -1067,19 +1100,98 @@ fn a_fixed_point_that_projects_to_no_entity_keeps_its_unprojected_loss() {
 }
 
 #[test]
-fn a_point_that_sets_lane_three_outside_the_fixed_form_keeps_its_unassigned_loss() {
+fn a_fixed_point_states_its_relation_with_each_other_lane_but_lane_five() {
     let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
-    let points = [fixed_lane_point(&scope, 20, true, None)];
+    for (lanes, genesis, stated) in [
+        (&[3][..], None, 1),
+        (&[3, 4], None, 1),
+        (&[0, 1, 3, 4], Some(2), 1),
+        (&[4], None, 0),
+        (&[3, 5], None, 0),
+        (&[3, 4, 5], Some(2), 0),
+    ] {
+        let points = [genesis_lane_point(&scope, 20, lanes, genesis)];
+        let entities = points.each_ref().map(projected_point_entity);
+        assert_eq!(
+            fixed_relations(&points, &entities).len(),
+            stated,
+            "{lanes:?}"
+        );
+        let codes = fixed_point_losses(&points, &entities, &[])
+            .into_iter()
+            .map(|loss| loss.code)
+            .collect::<Vec<_>>();
+        let expected = vec![F3dLossCode::SketchFixedPointAssumed.kind(); stated];
+        assert_eq!(codes, expected, "{lanes:?}");
+    }
+}
+
+#[test]
+fn the_first_point_at_zero_of_a_sketch_that_marks_no_origin_is_not_a_fixed_point() {
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let origin = zero_point(&scope, 20, 42, &[3]);
+    for (points, fixed, origins) in [
+        (vec![origin.clone()], vec![], 1),
+        // A later point at zero is a fixed point.
+        (
+            vec![zero_point(&scope, 21, 42, &[3]), origin.clone()],
+            vec![21],
+            1,
+        ),
+        // A point of the sketch marks the origin.
+        (
+            vec![origin.clone(), zero_point(&scope, 21, 42, &[3, 4, 5])],
+            vec![20],
+            0,
+        ),
+        // The mark of another sketch does not count.
+        (
+            vec![origin.clone(), zero_point(&scope, 21, 43, &[3, 4, 5])],
+            vec![],
+            1,
+        ),
+        // The first point is free.
+        (
+            vec![zero_point(&scope, 19, 42, &[]), origin.clone()],
+            vec![20],
+            0,
+        ),
+        // The first point is not at zero.
+        (vec![lane_point(&scope, 20, &[3])], vec![20], 0),
+    ] {
+        let entities = points
+            .iter()
+            .map(projected_point_entity)
+            .collect::<Vec<_>>();
+        let stated = fixed_relations(&points, &entities)
+            .iter()
+            .map(|constraint| constraint.native_ref.clone().unwrap())
+            .collect::<Vec<_>>();
+        let expected = fixed
+            .iter()
+            .map(|record| format!("{scope}:sketch-point#{record}"))
+            .collect::<Vec<_>>();
+        assert_eq!(stated, expected);
+        let unassigned = fixed_point_losses(&points, &entities, &[])
+            .into_iter()
+            .filter(|loss| loss.code == F3dLossCode::SketchFixedLaneUnassigned.kind())
+            .collect::<Vec<_>>();
+        assert_eq!(unassigned.len(), origins, "{expected:?}");
+    }
+}
+
+#[test]
+fn a_point_off_the_plane_at_zero_is_not_the_origin_of_its_sketch() {
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let points = [deep_lane_point(
+        &scope,
+        20,
+        (42, Point2::new(0.0, 0.0), 2.0),
+        &[3],
+        None,
+    )];
     let entities = points.each_ref().map(projected_point_entity);
-    assert!(fixed_relations(&points, &entities).is_empty());
-    let losses = fixed_point_losses(&points, &entities, &[]);
-    let [unassigned] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(
-        unassigned.code,
-        F3dLossCode::SketchFixedLaneUnassigned.kind()
-    );
+    assert_eq!(fixed_relations(&points, &entities).len(), 1);
 }
 
 fn spatial_point(point: &SketchPoint) -> crate::design::sketches::SpatialSketchEntity {
@@ -1154,22 +1266,17 @@ fn a_fixed_point_of_a_spatial_sketch_states_a_fixed_relation_and_its_assumed_los
 }
 
 #[test]
-fn a_spatial_fixed_point_that_sets_another_flag_lane_keeps_its_unprojected_loss() {
+fn a_spatial_fixed_point_states_its_relation_with_another_flag_lane_set() {
     let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
-    let point = lane_point(&scope, 20, &[0, 3]);
-    assert!(point.fixed_form());
-    let points = [point];
+    let points = [lane_point(&scope, 20, &[0, 3, 4])];
     let entities = points.each_ref().map(spatial_point);
     let fixed = spatial_fixed_point_constraints(&points, &[], &entities, &[]);
-    assert!(fixed.is_empty(), "{fixed:#?}");
+    assert_eq!(fixed.len(), 1, "{fixed:#?}");
     let losses = fixed_point_losses(&points, &[], &fixed);
-    let [unprojected] = losses.as_slice() else {
+    let [assumed] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
-    assert_eq!(
-        unprojected.code,
-        F3dLossCode::SketchFixedPointUnprojected.kind()
-    );
+    assert_eq!(assumed.code, F3dLossCode::SketchFixedPointAssumed.kind());
 }
 
 #[test]
