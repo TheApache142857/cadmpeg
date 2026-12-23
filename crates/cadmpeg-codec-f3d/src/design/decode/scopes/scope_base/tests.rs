@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{is_scope_class, rigid_transform_tail_references, ScopeBaseForm, StreamScopeForm};
+use crate::design::decode::meta::decode_feature_timelines;
 use crate::design::test_support::design_type;
-use crate::records::entity_header::SegmentTypeData;
+use crate::records::entity_header::{DesignTimelineItemHistory, SegmentTypeData};
+use crate::test_support::record_archive::RecordArchive;
+use crate::test_support::zip_fixture::with_scan;
 use crate::test_support::{lp_utf16, push_reference_u64, typed_local_reference};
 
 const SCOPE: &str = super::SCOPE_BASE_TYPE_GUID;
@@ -206,6 +209,81 @@ fn a_block_with_an_inadmissible_member_is_unread() {
     let mut longer = bytes;
     longer.push(0);
     assert!(form.read(&longer, 11, longer.len()).is_none());
+}
+
+#[test]
+fn a_timeline_item_states_the_history_of_its_block() {
+    const REMOVAL: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
+    const ITEM_RECORD: u32 = 700;
+    let histories = |versions: [u32; 3], class_base: &'static str, body: &[u8]| {
+        let mut archive = RecordArchive::new();
+        archive.append((REMOVAL, 3), ITEM_RECORD, body, &[]);
+        archive.derive(REMOVAL, class_base);
+        for ((guid, base), version) in [
+            (SCOPE, Some(EVALUATION)),
+            (EVALUATION, Some(ITEM)),
+            (ITEM, None),
+        ]
+        .into_iter()
+        .zip(versions)
+        {
+            archive.class(guid, version, &[]);
+            if let Some(base) = base {
+                archive.derive(guid, base);
+            }
+        }
+        let bytes = archive.finish(&[], ITEM_RECORD);
+        with_scan(&bytes, |scan| {
+            decode_feature_timelines(scan, &mut Vec::new()).unwrap()
+        })
+        .iter()
+        .flat_map(|timeline| timeline.item_histories().to_vec())
+        .collect::<Vec<_>>()
+    };
+    let history = |state, previous_state, associated_records: &[u64]| DesignTimelineItemHistory {
+        record_index: u64::from(ITEM_RECORD),
+        state,
+        associated_records: associated_records.to_vec(),
+        previous_state,
+    };
+    let block = Block {
+        kind: "RemoveInstance",
+        associated: &[9, ITEM_RECORD, 13, 9],
+        closing: Some(ITEM_RECORD),
+        ..Block::default()
+    };
+    for versions in VERSIONS {
+        let form = StreamScopeForm::of(rows(versions).iter());
+        let stored = |block: &Block<'_>, state: u32| {
+            let mut bytes = block.bytes(versions, 30);
+            let at = form.read(&bytes, 0, bytes.len()).unwrap().history_at;
+            bytes[at..at + 4].copy_from_slice(&state.to_le_bytes());
+            bytes
+        };
+        let stateless = stored(&block, u32::MAX);
+        assert_eq!(
+            histories(versions, SCOPE, &stateless),
+            [history(None, Some(4), &[9, 13])]
+        );
+        assert_eq!(
+            histories(versions, SCOPE, &stored(&block, 5)),
+            [history(Some(5), Some(4), &[9, 13])]
+        );
+        let flagged = Block {
+            flags: [1, 0],
+            ..block.clone()
+        };
+        assert!(histories(versions, SCOPE, &stored(&flagged, 5)).is_empty());
+        assert_eq!(
+            histories(versions, SCOPE, &stored(&flagged, u32::MAX)).len(),
+            1
+        );
+        assert!(histories(versions, KEY, &stateless).is_empty());
+        let mut longer = stateless.clone();
+        longer.push(0);
+        assert!(histories(versions, SCOPE, &longer).is_empty());
+    }
+    assert!(histories([5, 3, 2], SCOPE, &block.bytes([4, 3, 2], 30)).is_empty());
 }
 
 #[test]

@@ -5030,6 +5030,18 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The F3Z reader follows the derive to the source member and does not pair elements. The link states no source selection of bodies.
 
+### DR-4533. History states of an external derive with a null identity
+
+**Question.** Does an `ExternalDerived` item that stores a null current history-state identity leave every ASM history of the deriving document unchanged when the derived components hold bodies?
+
+**Known.** The feature scope base block of the item stores a null current identity, and its associated references name the item itself and either a `CreateComponent` scope, which also stores a null current identity, or a `Derived Base Feature` scope, which stores a current identity. `f3d.md` §3.1 "**States of a document.**" gives the state after an item that creates occurrences and stores no current identity.
+
+**Need.** A design with a Sketch and a new-body `Extrude`, then a derive of one component with a body from another design, then a second new-body `Extrude`: the state identities of each history and the current and preceding identities of the three items.
+
+**Conflict.** None.
+
+**Note.** The decoder takes the state that each history holds at the item and charges `history.state-held`.
+
 ### DR-1181. Derive update state
 
 **Question.** Where does a deriving document that was saved before its source changed record that it is out of date?

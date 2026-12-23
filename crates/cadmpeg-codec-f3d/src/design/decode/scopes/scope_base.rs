@@ -2,11 +2,16 @@
 //! The members of the feature-scope base types, which end every parameter
 //! scope (`f3d.md` §3.1, "Feature scope base block").
 
+use std::collections::{HashMap, HashSet};
+
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 
 use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
+use crate::metastream::{primary_record_frames, MetaStream};
+use crate::records::entity_header::{
+    DesignFeatureTimeline, DesignTimelineItemHistory, SegmentTypeData, DESIGN_MODULE_FUSION,
+};
 use crate::records::feature::scope::DesignNamedScopeReferences;
 use crate::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
@@ -145,6 +150,76 @@ impl StreamScopeForm {
                     .filter_map(|form| ScopeBaseBlock::read(bytes, start, paired_at, form)),
             ),
         }
+    }
+}
+
+/// The blocks of the scope-class records of one Design stream.
+pub(in crate::design::decode) struct ItemBlocks<'a> {
+    bytes: &'a [u8],
+    form: StreamScopeForm,
+    /// The start and the member end of each record of a scope class.
+    frames: HashMap<u64, (usize, usize)>,
+}
+
+impl<'a> ItemBlocks<'a> {
+    /// No blocks where the primary index gives no record extents.
+    pub(in crate::design::decode) fn new(meta: &MetaStream, bytes: &'a [u8]) -> Self {
+        let items = meta
+            .types
+            .iter()
+            .filter(|row| is_scope_class(row, meta.types.iter()))
+            .flat_map(|row| row.entities.values().copied())
+            .collect::<HashSet<_>>();
+        let frames = if items.is_empty() {
+            HashMap::new()
+        } else {
+            primary_record_frames(meta, bytes.len())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|frame| items.contains(&frame.entity_id))
+                .map(|frame| (frame.entity_id, (frame.start, frame.member_end)))
+                .collect()
+        };
+        Self {
+            bytes,
+            form: StreamScopeForm::of(meta.types.iter()),
+            frames,
+        }
+    }
+
+    /// The history states of each item of `timeline` whose block is read. A
+    /// state that the no-result flag of its item covers is not stated.
+    pub(in crate::design::decode) fn histories(
+        &self,
+        timeline: &DesignFeatureTimeline,
+    ) -> Vec<DesignTimelineItemHistory> {
+        timeline
+            .frame()
+            .items()
+            .iter()
+            .filter_map(|item| {
+                let (start, end) = *self.frames.get(&item.value)?;
+                let block = self.form.read(self.bytes, start, end)?;
+                let state = |at| {
+                    let id = View::u32_le_at(self.bytes, at)?;
+                    Some((id != u32::MAX).then_some(id))
+                };
+                let mut associated_records = Vec::new();
+                for target in block.associated.iter().flatten().map(|entry| entry.target) {
+                    if target != item.value && !associated_records.contains(&target) {
+                        associated_records.push(target);
+                    }
+                }
+                let history = DesignTimelineItemHistory {
+                    record_index: item.value,
+                    state: state(block.history_at)?,
+                    associated_records,
+                    previous_state: state(block.previous_history_at)?,
+                };
+                (history.state.is_none() || self.bytes.get(block.flags_at) == Some(&0))
+                    .then_some(history)
+            })
+            .collect()
     }
 }
 
