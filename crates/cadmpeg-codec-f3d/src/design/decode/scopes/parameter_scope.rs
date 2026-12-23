@@ -572,7 +572,7 @@ fn decode_header_chunk(
                 }
             }
         }
-        let Some(mut scope) = parse_parameter_scope_with_type_guid(
+        let Some(mut scope) = parse_parameter_scope_of_form(
             bytes,
             records,
             header.record_index,
@@ -2407,13 +2407,25 @@ pub(crate) fn parse_parameter_scope(
     class_tag: &crate::records::references::DesignClassTag,
     byte_offset: u64,
 ) -> Result<Option<DesignParameterScope>, CodecError> {
-    parse_parameter_scope_with_type_guid(
+    parse_parameter_scope_with_type_guid(bytes, records, record_index, class_tag, byte_offset, None)
+}
+
+#[cfg(test)]
+pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    record_index: u32,
+    class_tag: &crate::records::references::DesignClassTag,
+    byte_offset: u64,
+    type_guid: Option<&str>,
+) -> Result<Option<DesignParameterScope>, CodecError> {
+    parse_parameter_scope_of_form(
         bytes,
         records,
         record_index,
         class_tag,
         byte_offset,
-        None,
+        type_guid,
         StreamScopeForm::Unstated,
     )
 }
@@ -2565,7 +2577,7 @@ fn unversioned_scope_kind(
     }
 }
 
-pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
+pub(in crate::design::decode) fn parse_parameter_scope_of_form(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,

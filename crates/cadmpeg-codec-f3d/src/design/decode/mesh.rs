@@ -17,7 +17,7 @@ use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_design_primary_frames, typed_primary_frames_from,
     DesignPrimaryFrame, TypedPrimaryFrame,
 };
-use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
+use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_of_form;
 use crate::design::decode::scopes::scope_base::StreamScopeForm;
 use crate::metastream::IndexedRecordOffsets;
 
@@ -1437,7 +1437,7 @@ fn parse_mesh_scope_record(
             (feature_scope::BODY_COUNT, None)
         };
         let (body_records, body_list_end) = counted_local_record_indices(record, count_at)?;
-        let scope = match parse_parameter_scope_with_type_guid(
+        let scope = match parse_parameter_scope_of_form(
             bytes,
             records,
             identity.record_index(),
@@ -1709,7 +1709,7 @@ fn mesh_operation_relation(
     )?;
     let scope_record = &context.bytes[scope_frame.start..scope_frame.end];
     let scope_identity = record_identity(scope_record, scope_frame, "mesh-cut-scope")?;
-    let Some(scope) = parse_parameter_scope_with_type_guid(
+    let Some(scope) = parse_parameter_scope_of_form(
         context.bytes,
         context.records,
         scope_record_index,

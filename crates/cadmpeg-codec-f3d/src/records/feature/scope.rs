@@ -3874,7 +3874,6 @@ impl DesignParameterScope {
                 && tail == crate::layout::typed_reference_parameter_scope_tail::LEN);
         if let Some(label) = &draft.label {
             let units = label.value.encode_utf16().count();
-            let label_bytes = units * 2;
             if units == 0
                 || units > 256
                 || label.value.chars().any(char::is_control)

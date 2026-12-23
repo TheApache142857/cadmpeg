@@ -1399,7 +1399,7 @@ pub(crate) fn flagged_base_feature_body_entities(
             .and_then(|tag| tag.checked_sub(256))
             .and_then(|ordinal| metadata.types.get(ordinal))
             .map(|row| row.type_guid.as_str());
-        let Some(scope) = super::parameter_scope::parse_parameter_scope_with_type_guid(
+        let Some(scope) = super::parameter_scope::parse_parameter_scope_of_form(
             bytes,
             &records,
             header.record_index,
