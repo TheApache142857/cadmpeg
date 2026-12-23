@@ -2887,7 +2887,11 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         let named_references = named
             .map(|named| named.references)
             .or_else(|| {
-                let block = block.as_ref().filter(|_| label.is_some())?;
+                let block = block.as_ref().filter(|block| {
+                    label.is_some()
+                        || kind == scope::DesignFeatureKind::Assemble
+                            && (!block.associated.is_empty() || block.closing.is_some())
+                })?;
                 block.plain_references()
             })
             .filter(|references| references.extra_bytes().is_some_and(|extra| extra > 0));
