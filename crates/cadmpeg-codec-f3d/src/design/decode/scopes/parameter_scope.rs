@@ -2780,17 +2780,14 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         let (reference_count_at, reference_members, reference_member_offsets) = &reference_table;
         let tail = bytes.get(kind_end..paired_at)?;
         let thread_companion = (kind == scope::DesignFeatureKind::Thread
-            && (tail_form == ScopeTailForm::Fixed || block.is_some() && label.is_none()))
-        .then(|| super::thread::hole_companion_tail(tail, record_index))
-        .flatten();
+            && tail_form == ScopeTailForm::Fixed)
+            .then(|| super::thread::hole_companion_tail(tail, record_index))
+            .flatten();
         let reciprocal_hole_history = match (&kind, tail_form) {
             (scope::DesignFeatureKind::Hole, ScopeTailForm::Named) => {
                 named_reciprocal_hole_history(tail, record_index)
             }
-            (scope::DesignFeatureKind::Hole, ScopeTailForm::Block) if label.is_some() => {
-                named_reciprocal_hole_history(tail, record_index)
-            }
-            (scope::DesignFeatureKind::Hole, ScopeTailForm::Fixed | ScopeTailForm::Block) => {
+            (scope::DesignFeatureKind::Hole, ScopeTailForm::Fixed) => {
                 reciprocal_hole_tail(tail, record_index)
             }
             _ => None,
