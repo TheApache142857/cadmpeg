@@ -22747,7 +22747,7 @@ name = "marked_thread_hole_companion_flags"
 parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs", "crates/cadmpeg-codec-f3d/src/records/feature/scope.rs"]
 kind = "byte"
 section = "3.1"
-anchor = "A marked form instead stores byte `01`, the suppression flag, and one zero byte there."
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 size = 3
 note = "Offsets are relative to the flags field of the 88-byte Thread companion tail, at tail offset 62."
 
@@ -22757,14 +22757,14 @@ offset = 0
 type = "u8"
 value = 1
 source = "spec"
-anchor = "A marked form instead stores byte `01`, the suppression flag, and one zero byte there."
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "suppression_flag"
 offset = 1
 type = "u8"
 source = "spec"
-anchor = "A marked form instead stores byte `01`, the suppression flag, and one zero byte there."
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "zero"
@@ -22772,13 +22772,13 @@ offset = 2
 type = "u8"
 value = 0
 source = "spec"
-anchor = "A marked form instead stores byte `01`, the suppression flag, and one zero byte there."
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record]]
 name = "thread_hole_companion_tail"
 kind = "byte"
 section = "3.1"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 size = 88
 note = "Relative to the end of the LP-UTF16 Thread kind."
 
@@ -22787,91 +22787,91 @@ name = "feature_ordinal"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "zero_prefix"
 offset = 4
 type = "bytes[15]"
 source = "spec"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "first_companion"
 offset = 19
 type = "bytes[11]"
 source = "spec"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "null_reference"
 offset = 30
 type = "u8"
 source = "spec"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "previous_history_state"
 offset = 31
 type = "u32"
 source = "spec"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "first_epoch"
 offset = 35
 type = "u32"
 source = "spec"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "evaluation_duration"
 offset = 39
 type = "f64"
 source = "spec"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "second_epoch"
 offset = 47
 type = "u32"
 source = "spec"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "second_companion"
 offset = 51
 type = "bytes[11]"
 source = "spec"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "flags"
 offset = 62
 type = "bytes[3]"
 source = "spec"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "third_companion"
 offset = 65
 type = "bytes[11]"
 source = "spec"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "hole"
 offset = 76
 type = "bytes[11]"
 source = "spec"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "zero_suffix"
 offset = 87
 type = "u8"
 source = "spec"
-anchor = "The [88-byte Thread companion tail]"
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record]]
 name = "thread_standard_scope_prefix"
@@ -29329,7 +29329,7 @@ anchor = "A typed Canvas scope has a 196-byte fixed tail."
 name = "reciprocal_hole_tail"
 kind = "byte"
 section = "3.1"
-anchor = "A Hole scope can have a reciprocal tail."
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 size = 27
 note = "Offsets are relative to the end of the LP-UTF16 Hole kind. The record covers the prefix through the self reference; the later fields move with the member count and the optional further reference."
 
@@ -29338,35 +29338,35 @@ name = "feature_ordinal"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "A Hole scope can have a reciprocal tail."
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "zero_prefix"
 offset = 4
 type = "bytes[8]"
 source = "spec"
-anchor = "A Hole scope can have a reciprocal tail."
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "member_count"
 offset = 12
 type = "u32"
 source = "spec"
-anchor = "A Hole scope can have a reciprocal tail."
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "self_reference"
 offset = 16
 type = "bytes[11]"
 source = "spec"
-anchor = "A Hole scope can have a reciprocal tail."
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record]]
 name = "marked_reciprocal_hole_tail_end"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs"
 kind = "byte"
 section = "3.1"
-anchor = "An unnamed tail with two members can store byte `01` between the second companion reference and the second suppression flag."
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 size = 26
 note = "Offsets are relative to the marker byte of an unnamed two-member reciprocal Hole tail. The marker follows the second companion reference at tail offset 84, or 94 with the further reference."
 
@@ -29376,7 +29376,7 @@ offset = 0
 type = "u8"
 value = 1
 source = "spec"
-anchor = "An unnamed tail with two members can store byte `01` between the second companion reference and the second suppression flag."
+anchor = "The tail of a `Hole` or `Thread` scope is the end of its [feature scope base block]"
 
 [[record.field]]
 name = "second_suppression_flag"
@@ -30938,7 +30938,7 @@ name = "typed_reference_parameter_scope_tail"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs"
 kind = "byte"
 section = "3.1"
-anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
+anchor = "A typed-reference parameter scope stores the references of its [feature scope base block]"
 size = 196
 note = "Offsets are relative to the u32 feature ordinal that begins the fixed scope tail after the LP-UTF16 kind."
 
@@ -30947,28 +30947,28 @@ name = "ordinal"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
+anchor = "A typed-reference parameter scope stores the references of its [feature scope base block]"
 
 [[record.field]]
 name = "zero_word"
 offset = 4
 type = "bytes[4]"
 source = "spec"
-anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
+anchor = "A typed-reference parameter scope stores the references of its [feature scope base block]"
 
 [[record.field]]
 name = "label_length"
 offset = 8
 type = "u32"
 source = "spec"
-anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
+anchor = "A typed-reference parameter scope stores the references of its [feature scope base block]"
 
 [[record.field]]
 name = "zero_count"
 offset = 12
 type = "bytes[4]"
 source = "spec"
-anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
+anchor = "A typed-reference parameter scope stores the references of its [feature scope base block]"
 
 [[record.field]]
 name = "state_bytes"
@@ -30982,42 +30982,42 @@ name = "first_reference"
 offset = 19
 type = "bytes[51]"
 source = "spec"
-anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
+anchor = "A typed-reference parameter scope stores the references of its [feature scope base block]"
 
 [[record.field]]
 name = "previous_history_state_id"
 offset = 70
 type = "u32"
 source = "spec"
-anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
+anchor = "A typed-reference parameter scope stores the references of its [feature scope base block]"
 
 [[record.field]]
 name = "lane"
 offset = 74
 type = "u32"
 source = "spec"
-anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
+anchor = "A typed-reference parameter scope stores the references of its [feature scope base block]"
 
 [[record.field]]
 name = "scalar"
 offset = 78
 type = "f64"
 source = "spec"
-anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
+anchor = "A typed-reference parameter scope stores the references of its [feature scope base block]"
 
 [[record.field]]
 name = "repeated_lane"
 offset = 86
 type = "u32"
 source = "spec"
-anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
+anchor = "A typed-reference parameter scope stores the references of its [feature scope base block]"
 
 [[record.field]]
 name = "second_reference"
 offset = 90
 type = "bytes[51]"
 source = "spec"
-anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
+anchor = "A typed-reference parameter scope stores the references of its [feature scope base block]"
 
 [[record.field]]
 name = "no_result_flag"
@@ -31038,14 +31038,14 @@ name = "third_reference"
 offset = 143
 type = "bytes[51]"
 source = "spec"
-anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
+anchor = "A typed-reference parameter scope stores the references of its [feature scope base block]"
 
 [[record.field]]
 name = "third_zero_run_2"
 offset = 194
 type = "bytes[2]"
 source = "spec"
-anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
+anchor = "A typed-reference parameter scope stores the references of its [feature scope base block]"
 
 [[record]]
 name = "typed_reference_extrude_prologue"
@@ -47402,7 +47402,7 @@ note = "The common native tail precedes the same-index paired header."
 name = "move_transform_omitted_matrix_frame_128"
 kind = "byte"
 section = "3.1"
-anchor = "A version-3 rigid-transform record with this layout has a 128-byte omitted-matrix frame"
+anchor = "**Rigid-transform tail.** After the matrix, or after the matrix-presence marker of an omitted matrix"
 size = 128
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/direct_face.rs"
 
@@ -61398,7 +61398,7 @@ name = "end_anchored_scope_tail_suffix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs"
 kind = "byte"
 section = "Records of a sketch-and-extrude design"
-anchor = "The end-anchored suffix is 15 bytes"
+anchor = "**Feature item tail.** The tail of a timeline item's parameter scope"
 size = 15
 note = "Relative to frame end minus 15. Admission requires a nonzero ordinal, zero prefix word, empty label and zero associated count. Flags are Boolean; state at tail offset 16 is zero when s0 is zero. The reference is untyped local with a nonzero target."
 
