@@ -1704,10 +1704,10 @@ pub(crate) struct SketchDerivationResolvedSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchDerivationAssumedSource {
     pub(crate) source: SketchDerivationResolvedSource,
-    /// The occurrence placement records of the compact locators of the group.
-    /// The comparison holds only where each one places its component without a
-    /// transform.
-    pub(crate) occurrence_records: Vec<u32>,
+    /// The occurrence placement records on the path of each compact locator of
+    /// the group. The comparison holds only where each one places its component
+    /// without a transform.
+    pub(crate) occurrence_paths: Vec<Vec<u32>>,
 }
 
 /// One sketch derivation record: a projection, inclusion or intersection of

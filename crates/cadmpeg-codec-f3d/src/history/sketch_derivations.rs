@@ -175,7 +175,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
         /// Whether a recipe selection names its body, and `primary` is the
         /// state of that body.
         names_body: bool,
-        compact_occurrence_records: Option<Vec<u32>>,
+        locators: Option<OccurrenceLocators>,
         kind: JobKind<'r>,
         results: Option<SolvedResults>,
     }
@@ -532,7 +532,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
             });
         let entering_known = primary.is_some();
         let (primary, entering) = named_history_first(primary, body_state);
-        let names_body = !flag && body_state.is_some() && primary == body_state;
+        let names_body = settles_state(flag, primary, body_state);
         let (mut siblings, siblings_known) = if inputs.histories.len() > 1 {
             preceding_sibling_history_state_indices(
                 history_scopes_by_stream.get(stream).map(Vec::as_slice),
@@ -571,7 +571,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 continue;
             };
             let creator_bound = inputs.scope_histories.get(&creator.id).map(String::as_str);
-            let compact_occurrence_records = if siblings.len() >= 2 {
+            let locators = if siblings.len() >= 2 {
                 compact_aux_occurrence_records(
                     AuxLocatorContext {
                         scan,
@@ -587,8 +587,6 @@ pub(crate) fn resolve_sketch_derivation_sources(
             } else {
                 None
             };
-            let compact_occurrence_records =
-                compact_occurrence_records.map(|locators| locators.occurrences);
             jobs.push(PreparedJob {
                 derivation_index,
                 member_index,
@@ -599,7 +597,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 siblings,
                 states_known,
                 names_body,
-                compact_occurrence_records,
+                locators,
                 kind: JobKind::Body {
                     creator_bound,
                     creator_state,
@@ -650,8 +648,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
         } else {
             None
         };
-        let results = placed_results(results, locators.as_ref(), names_body);
-        let compact_occurrence_records = locators.map(|locators| locators.occurrences);
+        let results = placed_results(results, locators.as_ref());
         jobs.push(PreparedJob {
             derivation_index,
             member_index,
@@ -662,7 +659,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
             siblings,
             states_known,
             names_body,
-            compact_occurrence_records,
+            locators,
             kind: JobKind::Recipe {
                 bytes,
                 offsets,
@@ -806,15 +803,19 @@ pub(crate) fn resolve_sketch_derivation_sources(
         match choose_source(findings, job.entering) {
             SourceChoice::Stated(hit) => derivation.resolved_source = Some(source(hit)),
             SourceChoice::Candidates(hits) => {
-                if let Some(occurrence_records) = job.compact_occurrence_records.clone() {
+                if let Some(locators) = &job.locators {
                     derivation.sibling_candidates = hits.into_iter().map(source).collect();
-                    derivation.sibling_occurrence_records = occurrence_records;
+                    derivation.sibling_occurrence_records = locators.single_occurrences();
                 }
             }
             SourceChoice::Assumed(hit) => {
                 derivation.assumed_source = Some(SketchDerivationAssumedSource {
                     source: source(hit),
-                    occurrence_records: job.compact_occurrence_records.clone().unwrap_or_default(),
+                    occurrence_paths: job
+                        .locators
+                        .as_ref()
+                        .map(|locators| locators.paths.clone())
+                        .unwrap_or_default(),
                 });
             }
             SourceChoice::Native => {}
@@ -1570,6 +1571,12 @@ fn named_history_first(
     }
 }
 
+/// Whether the state `primary` is the state `named` of the body that the
+/// selection names. The flag byte leaves the named body open.
+fn settles_state(flag: bool, primary: Option<StateIndex>, named: Option<StateIndex>) -> bool {
+    !flag && named.is_some() && primary == named
+}
+
 /// The match in the history `entering`, else the one match of `matches`.
 fn one_match(matches: &[SourceHit], entering: Option<usize>) -> Option<SourceHit> {
     matches
@@ -1642,30 +1649,46 @@ struct AuxLocatorContext<'a> {
 /// The occurrences that the compact locators of a source selection name.
 #[derive(Debug, PartialEq, Eq)]
 struct OccurrenceLocators {
-    occurrences: Vec<u32>,
-    /// Whether each locator names one occurrence.
+    /// The occurrence records on the path of each locator whose path is read.
+    paths: Vec<Vec<u32>>,
+    /// Whether the path of each locator is read.
     complete: bool,
 }
 
-/// The solved results that can select a source: those of a selection without a
-/// transform that names its body, or whose locators each name one occurrence.
+impl OccurrenceLocators {
+    /// The occurrences of the paths that hold one occurrence.
+    fn single_occurrences(&self) -> Vec<u32> {
+        let mut occurrences = Vec::new();
+        for path in &self.paths {
+            if let [single] = path.as_slice() {
+                if !occurrences.contains(single) {
+                    occurrences.push(*single);
+                }
+            }
+        }
+        occurrences
+    }
+}
+
+/// The solved results that can select a source: those of a selection whose
+/// locators store no transform and each have a path that is read.
 fn placed_results(
     results: Option<SolvedResults>,
     locators: Option<&OccurrenceLocators>,
-    names_body: bool,
 ) -> Option<SolvedResults> {
-    results.filter(|_| locators.is_some_and(|locators| locators.complete || names_body))
+    results.filter(|_| locators.is_some_and(|locators| locators.complete))
 }
 
-/// Return the occurrence records when every auxiliary record attached to a
+/// Return the occurrence paths when every auxiliary record attached to a
 /// `2CA5A1CD` sketch derivation group is absent or parses as a compact
 /// (non-transform) `2E3AC990` v3 occurrence-path locator targeting
 /// `ctx.expected_scope_record_index`.
 ///
 /// For each compact locator whose `entity_ref` resolves to a unique `549FBB80`
-/// operation table with a single-element occurrence path, that `CE2913AA`
-/// occurrence placement record index is collected so `state_picks` can filter
-/// sibling candidates to the referenced component's B-rep history.
+/// operation table, the `CE2913AA` occurrence placement record indices of its
+/// path are collected, so that `state_picks` can filter sibling candidates to
+/// the component that a path of one occurrence places and compare solved
+/// results only with components in place.
 ///
 /// Groups that carry a 190-byte transform locator (or any unparsed auxiliary
 /// record) return `None` so rotated/translated occurrence projections are never
@@ -1678,7 +1701,7 @@ fn compact_aux_occurrence_records<'a>(
 ) -> Option<OccurrenceLocators> {
     if auxiliary_records.is_empty() {
         return Some(OccurrenceLocators {
-            occurrences: Vec::new(),
+            paths: Vec::new(),
             complete: true,
         });
     }
@@ -1698,7 +1721,7 @@ fn compact_aux_occurrence_records<'a>(
             )
         })
         .as_deref()?;
-    let mut occurrences = Vec::new();
+    let mut paths = Vec::new();
     let mut complete = true;
     for record in auxiliary_records {
         let entity_ref = is_compact_derivation_locator(
@@ -1723,19 +1746,12 @@ fn compact_aux_occurrence_records<'a>(
             }
             None => None,
         };
-        match path.as_deref() {
-            Some([single]) => {
-                if !occurrences.contains(single) {
-                    occurrences.push(*single);
-                }
-            }
+        match path {
+            Some(path) if !path.is_empty() => paths.push(path),
             _ => complete = false,
         }
     }
-    Some(OccurrenceLocators {
-        occurrences,
-        complete,
-    })
+    Some(OccurrenceLocators { paths, complete })
 }
 
 fn unique_typed_frame_any_version(
@@ -3529,6 +3545,15 @@ mod tests {
     }
 
     #[test]
+    fn only_the_state_of_a_named_body_settles_the_state() {
+        assert!(settles_state(false, Some((0, 3)), Some((0, 3))));
+        assert!(!settles_state(true, Some((0, 3)), Some((0, 3))));
+        assert!(!settles_state(false, Some((0, 4)), Some((0, 3))));
+        assert!(!settles_state(false, Some((0, 3)), None));
+        assert!(!settles_state(false, None, None));
+    }
+
+    #[test]
     fn a_match_in_the_entering_history_precedes_the_other_histories() {
         let face = |history_index, slot| SourceHit {
             history_index,
@@ -4440,42 +4465,40 @@ mod tests {
     }
 
     #[test]
-    fn solved_results_need_one_occurrence_from_each_locator() {
-        let found = |occurrences: &[u32], complete| {
+    fn solved_results_need_the_path_of_each_locator() {
+        let found = |paths: &[&[u32]], complete| {
             Some(OccurrenceLocators {
-                occurrences: occurrences.to_vec(),
+                paths: paths.iter().map(|path| path.to_vec()).collect(),
                 complete,
             })
         };
-        for (len, path, auxiliary, expected, placed, with_body) in [
-            (62, None, &[][..], found(&[], true), true, true),
+        let one: &[u32] = &[300];
+        let nested: &[u32] = &[300, 301];
+        for (len, path, auxiliary, expected, single, placed) in [
+            (62, None, &[][..], found(&[], true), &[][..], true),
+            (62, Some(one), &[500], found(&[one], true), one, true),
             (
                 62,
-                Some(&[300][..]),
-                &[500],
-                found(&[300], true),
-                true,
-                true,
-            ),
-            (
-                62,
-                Some(&[300, 301]),
-                &[500],
-                found(&[], false),
-                false,
+                Some(one),
+                &[500, 500],
+                found(&[one, one], true),
+                one,
                 true,
             ),
-            (62, None, &[500], found(&[], false), false, true),
+            (62, Some(nested), &[500], found(&[nested], true), &[], true),
+            (62, None, &[500], found(&[], false), &[], false),
             // A locator with a transform.
-            (190, Some(&[300]), &[500], None, false, false),
+            (190, Some(one), &[500], None, &[], false),
         ] {
             let read = locators(len, path, auxiliary);
             assert_eq!(read, expected, "{len} {path:?}");
-            for (names_body, placed) in [(false, placed), (true, with_body)] {
-                let results = Some(ground_results(&[ALONG_X]));
-                let results = placed_results(results, read.as_ref(), names_body);
-                assert_eq!(results.is_some(), placed, "{len} {path:?} {names_body}");
-            }
+            assert_eq!(
+                read.as_ref()
+                    .map_or_else(Vec::new, OccurrenceLocators::single_occurrences),
+                single
+            );
+            let results = placed_results(Some(ground_results(&[ALONG_X])), read.as_ref());
+            assert_eq!(results.is_some(), placed, "{len} {path:?}");
         }
     }
 

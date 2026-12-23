@@ -63,6 +63,65 @@ fn resolve_with_losses(
     (bound.resolved, bound.losses)
 }
 
+/// An occurrence without a transform, of a component without a body.
+const IN_PLACE: u32 = 302;
+/// An occurrence with a transform, of a component without a body.
+const MOVED: u32 = 303;
+
+fn moved() -> cadmpeg_ir::transform::Transform {
+    cadmpeg_ir::transform::Transform::affine([
+        [1.0, 0.0, 0.0, 40.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap()
+}
+
+fn add_occurrence(
+    ir: &mut CadIr,
+    records: &mut Records,
+    record_index: u32,
+    transform: Option<cadmpeg_ir::transform::Transform>,
+    bodies: Vec<cadmpeg_ir::ids::BodyId>,
+) {
+    let proto_id =
+        ProductDefinitionId::mint(format!("f3d:model:component#proto-{record_index}")).unwrap();
+    let mut proto = ir.model.product_definitions[0].clone();
+    proto.id = proto_id.clone();
+    proto.bodies = bodies;
+    proto.occurrences.clear();
+    ir.model.product_definitions.push(proto);
+    let native = format!("{STREAM}:design-component-occurrence#{record_index}");
+    let mut occurrence = cadmpeg_ir::products::Occurrence::new(
+        cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:model:occurrence#{record_index}"))
+            .unwrap(),
+        proto_id,
+        transform,
+    );
+    occurrence.native_ref = Some(cadmpeg_ir::ids::Identity::new(native.clone()).unwrap());
+    ir.model.occurrences.push(occurrence);
+    records.design_component_occurrences.push(
+        crate::records::feature::assembly_features::DesignComponentOccurrence::try_new(
+            crate::records::feature::assembly_features::DesignComponentOccurrenceDraft {
+                id: native,
+                class_tag: "323".to_owned().try_into().unwrap(),
+                record_index,
+                byte_offset: u64::from(record_index),
+                component_record_index: 299,
+                component_guid: "00000000-0000-0000-0000-000000000000"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                occurrence_guid: "1".to_owned().try_into().unwrap(),
+                placement:
+                    crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
+                owner_entity: 3,
+            },
+        )
+        .unwrap(),
+    );
+}
+
 struct Bound {
     resolved: Option<Vec<EntityRef>>,
     marks: Vec<Mark>,
@@ -99,41 +158,14 @@ fn bind(
     ir.geometry.faces = live_faces.iter().copied().map(bare_face).collect();
     let mut records = Records::default();
     if !occurrence_records.is_empty() {
-        let proto_id = ProductDefinitionId::mint("f3d:model:component#proto-a").unwrap();
-        let mut proto = ir.model.product_definitions[0].clone();
-        proto.id = proto_id.clone();
-        proto.bodies =
-            vec![cadmpeg_ir::ids::BodyId::mint("f3d:brep/live.smbh/brep:entity#1").unwrap()];
-        proto.occurrences.clear();
-        ir.model.product_definitions.push(proto);
-        let occ_native = format!("{STREAM}:design-component-occurrence#300");
-        let mut occ = cadmpeg_ir::products::Occurrence::new(
-            cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#occ-a").unwrap(),
-            proto_id,
-            transform,
-        );
-        occ.native_ref = Some(cadmpeg_ir::ids::Identity::new(occ_native.clone()).unwrap());
-        ir.model.occurrences.push(occ);
-        records.design_component_occurrences.push(
-            crate::records::feature::assembly_features::DesignComponentOccurrence::try_new(
-                crate::records::feature::assembly_features::DesignComponentOccurrenceDraft {
-                    id: occ_native,
-                    class_tag: "323".to_owned().try_into().unwrap(),
-                    record_index: 300,
-                    byte_offset: 300,
-                    component_record_index: 299,
-                    component_guid: "00000000-0000-0000-0000-000000000000"
-                        .to_owned()
-                        .try_into()
-                        .unwrap(),
-                    occurrence_guid: "1".to_owned().try_into().unwrap(),
-                    placement:
-                        crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
-                    owner_entity: 3,
-                },
-            )
-            .unwrap(),
-        );
+        let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep/live.smbh/brep:entity#1").unwrap();
+        for (record, transform, bodies) in [
+            (300, transform, vec![body]),
+            (IN_PLACE, None, Vec::new()),
+            (MOVED, Some(moved()), Vec::new()),
+        ] {
+            add_occurrence(&mut ir, &mut records, record, transform, bodies);
+        }
     }
     let sketch: Sketch = json::from_value(cadmpeg_core::json!({
         "id": sketch_id,
@@ -293,34 +325,28 @@ const LIVE: &str = "f3d:brep/live.smbh/brep:entity#448";
 
 fn bind_assumed(
     live_faces: &[&str],
-    occurrence_records: &[u32],
+    paths: &[&[u32]],
     transform: Option<cadmpeg_ir::transform::Transform>,
     brep: &str,
 ) -> Bound {
-    bind_shared(live_faces, occurrence_records, transform, brep, 1)
+    bind_shared(live_faces, paths, transform, brep, 1)
 }
 
 /// Bind the pick of a selection record that `count` derivations use.
 fn bind_shared(
     live_faces: &[&str],
-    occurrence_records: &[u32],
+    paths: &[&[u32]],
     transform: Option<cadmpeg_ir::transform::Transform>,
     brep: &str,
     count: usize,
 ) -> Bound {
     let pick = (200, count);
-    bind(
-        live_faces,
-        occurrence_records,
-        transform,
-        pick,
-        |derivation| {
-            derivation.assumed_source = Some(SketchDerivationAssumedSource {
-                source: candidate(brep, 448),
-                occurrence_records: occurrence_records.to_vec(),
-            });
-        },
-    )
+    bind(live_faces, &paths.concat(), transform, pick, |derivation| {
+        derivation.assumed_source = Some(SketchDerivationAssumedSource {
+            source: candidate(brep, 448),
+            occurrence_paths: paths.iter().map(|path| path.to_vec()).collect(),
+        });
+    })
 }
 
 fn assumed_notes(losses: &[LossNote]) -> usize {
@@ -368,23 +394,22 @@ fn a_selection_that_two_derivations_use_gives_no_assumed_source() {
 #[test]
 fn an_assumed_source_of_an_occurrence_needs_its_component_in_place() {
     let identity = cadmpeg_ir::transform::Transform::identity();
-    let moved = cadmpeg_ir::transform::Transform::affine([
-        [1.0, 0.0, 0.0, 40.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap();
-    assert!(bind_assumed(&[LIVE], &[300], Some(identity), "live.smbh")
-        .resolved
-        .is_some());
-    for (occurrences, transform, brep) in [
-        (vec![300], moved, "live.smbh"),
-        (vec![300, 301], identity, "live.smbh"),
-        (vec![300], identity, "other.smbh"),
+    for paths in [&[&[300][..]][..], &[&[IN_PLACE, 300]], &[&[300], &[300]]] {
+        let bound = bind_assumed(&[LIVE], paths, Some(identity), "live.smbh");
+        assert!(bound.resolved.is_some(), "{paths:?}");
+    }
+    for (paths, transform, brep) in [
+        (&[&[300][..]][..], moved(), "live.smbh"),
+        (&[&[IN_PLACE, 300]], moved(), "live.smbh"),
+        (&[&[MOVED, 300]], identity, "live.smbh"),
+        (&[&[300, 301]], identity, "live.smbh"),
+        (&[&[300], &[301]], identity, "live.smbh"),
+        (&[&[300], &[IN_PLACE]], identity, "live.smbh"),
+        (&[&[300]], identity, "other.smbh"),
     ] {
         let live = LIVE.replace("live.smbh", brep);
-        let bound = bind_assumed(&[&live], &occurrences, Some(transform), brep);
-        assert_eq!(bound.resolved, None, "{occurrences:?} {brep}");
+        let bound = bind_assumed(&[&live], paths, Some(transform), brep);
+        assert_eq!(bound.resolved, None, "{paths:?} {brep}");
         assert_eq!(assumed_notes(&bound.losses), 0);
     }
 }

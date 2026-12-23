@@ -513,7 +513,7 @@ fn resolve_inner(
             .sketch_derivation_assumed
             .values()
             .flatten()
-            .any(|assumed| !assumed.occurrences.is_empty())
+            .any(|assumed| !assumed.occurrence_paths.is_empty())
     {
         build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
     } else {
@@ -531,6 +531,8 @@ fn resolve_inner(
     Ok(cleared)
 }
 
+/// The B-rep sources in the component of each occurrence, and `None` for an
+/// occurrence with a transform.
 fn build_occurrence_brep_sources<'a>(
     model: &'a cadmpeg_ir::document::Model,
     local_occurrences: &'a [crate::records::feature::assembly_features::DesignComponentOccurrence],
@@ -569,16 +571,17 @@ fn build_occurrence_brep_sources<'a>(
             out.insert(key, None);
             continue;
         }
-        let Some(sources) = def_breps.get(occ.prototype.as_str()) else {
-            continue;
-        };
+        let sources = def_breps
+            .get(occ.prototype.as_str())
+            .cloned()
+            .unwrap_or_default();
         out.entry(key)
             .and_modify(|slot| {
                 if let Some(existing) = slot {
                     existing.extend(sources.iter().copied());
                 }
             })
-            .or_insert_with(|| Some(sources.clone()));
+            .or_insert(Some(sources));
     }
     out
 }
@@ -776,11 +779,17 @@ fn resolve_sketch_derivation_picks(
                     slot,
                     ..
                 } = assumed.slot;
-                let in_place = assumed.occurrences.iter().all(|occurrence| {
+                let owned = |occurrence: &u32| {
                     occurrence_breps
                         .get(&(stream, *occurrence))
                         .and_then(Option::as_ref)
-                        .is_some_and(|breps| brep_source.is_some_and(|brep| breps.contains(brep)))
+                };
+                let in_place = assumed.occurrence_paths.iter().all(|path| {
+                    path.iter().all(|occurrence| owned(occurrence).is_some())
+                        && path
+                            .iter()
+                            .filter_map(owned)
+                            .any(|breps| brep_source.is_some_and(|brep| breps.contains(brep)))
                 });
                 if stored.is_empty()
                     || !in_place
@@ -1161,7 +1170,7 @@ struct BodyRecipeSlots {
 struct AssumedDerivationSlot<'a> {
     derivation: &'a str,
     slot: DerivationSlot<'a>,
-    occurrences: &'a [u32],
+    occurrence_paths: &'a [Vec<u32>],
 }
 
 /// The B-rep entity that a derivation source names.
@@ -1730,7 +1739,7 @@ impl<'a> OperandSlots<'a> {
                         AssumedDerivationSlot {
                             derivation: &derivation.id,
                             slot: DerivationSlot::new(&assumed.source),
-                            occurrences: &assumed.occurrence_records,
+                            occurrence_paths: &assumed.occurrence_paths,
                         },
                     ))
                 },

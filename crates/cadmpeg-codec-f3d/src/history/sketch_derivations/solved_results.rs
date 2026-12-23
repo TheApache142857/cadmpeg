@@ -977,14 +977,27 @@ mod tests {
         let faces = [(BOTTOM, HashSet::from([100, 101, 102, 103, 120]))]
             .into_iter()
             .collect();
-        let found = SolvedResults::new(&ground(), &square()).unwrap().face(
-            &[vec![BOTTOM]],
-            &[BOTTOM],
-            &faces,
-            &EdgeTraces::new(&topology),
-            &budget(),
-        );
-        assert_eq!(found, Open);
+        let pick = |topology: &AsmHistoricalTopology| {
+            SolvedResults::new(&ground(), &square()).unwrap().face(
+                &[vec![BOTTOM]],
+                &[BOTTOM],
+                &faces,
+                &EdgeTraces::new(topology),
+                &budget(),
+            )
+        };
+        assert_eq!(pick(&topology), Open);
+        // The middle of the edge lies apart from its ends.
+        let mut samples = topology.edge_samples.to_vec();
+        samples.push(AsmHistoricalEdgeSample {
+            edge: 120,
+            interior: Point3::new(2.0, 0.0, 0.0),
+            tangent: Some(Vector3::new(0.0, 1.0, 0.0)),
+            bounds: None,
+            carrier: None,
+        });
+        topology.edge_samples = samples.into();
+        assert_eq!(pick(&topology), NoMatch);
     }
 
     #[test]
