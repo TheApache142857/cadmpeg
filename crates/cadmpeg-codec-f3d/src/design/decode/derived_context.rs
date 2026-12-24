@@ -14,7 +14,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::design::decode::external_derive::{
-    external_element, BODY_TYPE, EXTERNAL_DERIVE_TYPE, KIND as OPERATION_KIND, SKETCH_TYPE,
+    external_element, results, ExternalDeriveVersion, BODY_TYPE, EXTERNAL_DERIVE_TYPE,
+    KIND as OPERATION_KIND, SKETCH_TYPE,
 };
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::layout::indexed_design_record_header;
@@ -375,19 +376,11 @@ fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Pa
     })
 }
 
-/// Read the `ExternalDerived` record of version `3` in `frame` up to the
-/// ordinal that starts its feature item tail.
-fn parse_operation(frame: &[u8]) -> Option<Parsed> {
-    let mut fields = Fields {
-        frame,
-        at: indexed_design_record_header::LEN,
-    };
-    fields.zeros(8)?;
-    fields.literal(&[1])?;
-    for _ in 0..fields.count(REFERENCE_LEN + 4)? {
-        fields.reference()?;
-        fields.number()?;
-    }
+/// Read the `ExternalDerived` record `record_index` of version `3` in `frame`
+/// up to the ordinal that starts its feature item tail.
+fn parse_operation(frame: &[u8], record_index: u32) -> Option<Parsed> {
+    let (_, at) = results(frame, record_index)?;
+    let mut fields = Fields { frame, at };
     if fields.boolean()? {
         fields.zeros(4)?;
     }
@@ -493,23 +486,20 @@ fn base_form(types: &[SegmentTypeData]) -> Option<DerivedContextForm> {
         .then(|| DerivedContextForm::new(version))?
 }
 
-/// The layout of the records of the type `row` in a segment with `types`.
-fn layout(row: &SegmentTypeData, types: &[SegmentTypeData]) -> Option<Layout> {
-    if row.module != DESIGN_MODULE_FUSION {
-        return None;
+/// The layout of the records of the type `row` in a segment whose base type
+/// selects `base`.
+fn layout(row: &SegmentTypeData, base: Option<DerivedContextForm>) -> Option<Layout> {
+    if let Some(version) = ExternalDeriveVersion::of(row) {
+        return (version == ExternalDeriveVersion::Three).then_some(Layout::Operation);
     }
-    let type_guid = row.type_guid.as_str();
-    if type_guid.eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE) {
-        return (DerivedContextForm::new(row.version)? == DerivedContextForm::Name)
-            .then_some(Layout::Operation);
-    }
-    let context = type_guid.eq_ignore_ascii_case(CONTEXT_TYPE)
+    let context = row.module == DESIGN_MODULE_FUSION
+        && row.type_guid.as_str().eq_ignore_ascii_case(CONTEXT_TYPE)
         && row.version == CONTEXT_VERSION
         && row
             .base_type_guid
             .value()
             .is_some_and(|base| base.as_str().eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE));
-    context.then(|| base_form(types).map(Layout::Context))?
+    base.filter(|_| context).map(Layout::Context)
 }
 
 /// Read every derive operation of these two layouts in every Design stream. A
@@ -530,11 +520,12 @@ pub(crate) fn decode(
             continue;
         };
         let meta = scan.parsed_metastream(&entry.name)?;
+        let base = base_form(&meta.types);
         let rows = meta
             .types
             .iter()
             .enumerate()
-            .filter_map(|(tag, row)| Some((tag, row, layout(row, &meta.types)?)))
+            .filter_map(|(tag, row)| Some((tag, row, layout(row, base)?)))
             .collect::<Vec<_>>();
         if rows.is_empty() {
             continue;
@@ -558,7 +549,7 @@ pub(crate) fn decode(
                     let record_index = u32::try_from(entity).ok()?;
                     let parsed = match layout {
                         Layout::Context(form) => parse(record.members, record_index, form),
-                        Layout::Operation => parse_operation(record.members),
+                        Layout::Operation => parse_operation(record.members, record_index),
                     }?;
                     let byte_offset = u64::try_from(record.frame.start).ok()?;
                     DesignDerivedContext::try_from(Wire {

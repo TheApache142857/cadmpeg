@@ -8,7 +8,7 @@ use crate::layout::{
     external_derive_element as element, external_derive_prefix as prefix,
     external_derive_result as result,
 };
-use crate::records::entity_header::DESIGN_MODULE_FUSION;
+use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::is_guid_hyphenated;
@@ -18,8 +18,36 @@ use super::meta::metadata_for_bulk_stream;
 
 /// Type GUID of the record that holds a derive operation.
 pub(crate) const EXTERNAL_DERIVE_TYPE: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
-/// Record version of the derive record.
-const EXTERNAL_DERIVE_VERSION: u32 = 4;
+/// A version of the derive record that has a reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ExternalDeriveVersion {
+    /// Version `3`, which [`super::derived_context`] reads.
+    Three,
+    /// Version `4`, which [`parse_frame`] reads.
+    Four,
+}
+
+impl ExternalDeriveVersion {
+    /// `None` for a version without a reader.
+    fn new(version: u32) -> Option<Self> {
+        match version {
+            3 => Some(Self::Three),
+            4 => Some(Self::Four),
+            _ => None,
+        }
+    }
+
+    /// The version of the records of the type `row`. `None` for a row of
+    /// another type or add-in.
+    pub(super) fn of(row: &SegmentTypeData) -> Option<Self> {
+        let derive = row.module == DESIGN_MODULE_FUSION
+            && row
+                .type_guid
+                .as_str()
+                .eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE);
+        derive.then(|| Self::new(row.version))?
+    }
+}
 /// Type GUID of a source body element.
 pub(super) const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
 /// Type GUID of a source sketch element.
@@ -88,13 +116,7 @@ pub(crate) fn decode_external_derives(
             let Some(design_type) = meta.types.get(frame.type_ordinal) else {
                 continue;
             };
-            if design_type.version != EXTERNAL_DERIVE_VERSION
-                || design_type.module != DESIGN_MODULE_FUSION
-                || !design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
-            {
+            if ExternalDeriveVersion::of(design_type) != Some(ExternalDeriveVersion::Four) {
                 continue;
             }
             let Ok(record_index) = u32::try_from(frame.entity_id) else {
@@ -111,8 +133,9 @@ pub(crate) fn decode_external_derives(
     Ok(derives)
 }
 
-/// Reads the primary frame of a derive record, or `None` when it is not one.
-pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExternalDerive> {
+/// The result count of the derive record `record_index` in `frame`, and the
+/// offset after its result run.
+pub(super) fn results(frame: &[u8], record_index: u32) -> Option<(usize, usize)> {
     let (tag, after_tag) = lp_ascii(frame, 0)?;
     if tag.len() != 3
         || !tag.bytes().all(|byte| byte.is_ascii_digit())
@@ -139,6 +162,12 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
         }
         at = end;
     }
+    Some((count, at))
+}
+
+/// Reads the primary frame of a derive record, or `None` when it is not one.
+pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExternalDerive> {
+    let (count, at) = results(frame, record_index)?;
     let asset_end = at.checked_add(ASSET_SEARCH)?;
     let (source_asset_guid, after_asset) = (at..asset_end).find_map(|start| {
         let (text, end) = lp_utf16(frame, start)?;

@@ -3,6 +3,7 @@
 //! decoder reads from a `DerivedContext` record (f3d.md §1.5) or from version `3`
 //! of an `ExternalDerived` record (f3d-open-items.md, DR-4548).
 
+use std::borrow::Cow;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -93,6 +94,12 @@ pub(super) fn index(contexts: &[DesignDerivedContext]) -> Contexts<'_> {
             Some((key, Context::new(context)))
         })
         .collect()
+}
+
+/// The stored document name `name` as a message prints it: without folders,
+/// where it is a path.
+fn shown_name(name: &str) -> Cow<'_, str> {
+    message_name(name, std::iter::empty())
 }
 
 /// The definition of the document that `context` names: one for each cloud
@@ -316,7 +323,7 @@ pub(super) fn linked(
     context: &DesignDerivedContext,
     scopes: &[&DesignDerivedContextScope],
 ) -> Linked {
-    let name = &context.source_name;
+    let name = shown_name(&context.source_name);
     let definition = definition_id(context);
     let Sources {
         bodies,
@@ -466,7 +473,7 @@ pub(super) fn define(
                 let mut assume = |reason: &str, of: &DesignDerivedContext, basis: &str| {
                     losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
                         "derive record {}: the document `{}` has {reason} the document `{}` of derive record {} {basis}, and both are read as one (DR-4509).",
-                        context.id, context.source_name, of.source_name, of.id
+                        context.id, shown_name(&context.source_name), shown_name(&of.source_name), of.id
                     )));
                 };
                 let version = "with the same stored version";
@@ -564,7 +571,7 @@ pub(crate) fn unite(
     }
     let mut united = BTreeMap::new();
     for definition in definitions.iter().filter(|row| is_derive_document(row)) {
-        let name = definition.label.as_deref().unwrap_or_default();
+        let name = shown_name(definition.label.as_deref().unwrap_or_default());
         let source = document(definition);
         let same = source
             .and_then(|source| Some((source, by_version.get(source.version.as_ref()?)?)))

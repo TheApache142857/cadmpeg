@@ -593,6 +593,26 @@ fn the_records_of_one_cloud_file_version_share_one_definition() {
     assert_eq!(losses, [shared(50, "Other v17", "another name", 40)]);
 }
 
+#[test]
+fn a_message_names_a_document_whose_stored_name_is_a_path_without_its_folders() {
+    let path = "C:\\Users\\Somebody\\Other v17";
+    let (_, losses) = definitions_of([40, 50], |contexts| {
+        contexts[1].source_name = path.to_owned();
+    });
+    assert_eq!(losses, [shared(50, "Other v17", "another name", 40)]);
+    for source in [None, Some((DesignDerivedSourceKind::Body, 855, IN))] {
+        let mut record = context(40, &[&[source]]);
+        record.source_name = path.to_owned();
+        let link = linked(&record, &Context::new(&record).scopes([41]).unwrap());
+        assert!(
+            link.assumed.contains("the document `Other v17`"),
+            "{}",
+            link.assumed
+        );
+        assert!(!link.assumed.contains("Somebody"), "{}", link.assumed);
+    }
+}
+
 /// The loss of the record `record`, whose document `name` has `other` than
 /// that of the record `first` of its version.
 fn shared(record: u32, name: &str, other: &str, first: u32) -> LossNote {
