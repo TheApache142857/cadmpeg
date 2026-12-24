@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{read, DatumInputName, DatumInputPick, DatumInputRecords, DatumLocus};
+use super::{read, DatumBody, DatumInputName, DatumInputPick, DatumInputRecords, DatumLocus};
 use crate::bytes::reference_fields::{read_reference_fields, ReadField};
 use crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID;
-use crate::records::decal::DesignRecordHeader;
+use crate::records::decal::{DesignDecalImage, DesignRecordHeader};
 use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
 use crate::records::feature::path_features::pipe::RECIPE_GUID;
 use crate::records::feature::scope::{
@@ -14,7 +14,13 @@ use crate::records::feature::work_axes::{
 };
 use crate::records::identity::{Located, RecordedValue, ReferenceRun};
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
+use crate::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+};
+use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::indexed_header;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use std::io::{Cursor, Write};
@@ -100,12 +106,10 @@ fn type_row(stream: &str, byte_offset: u64, guid: &str, record: u32) -> SegmentT
 fn axis_input(
     reference_type: u32,
     input: u32,
-    (bytes, record_at, name_at): (Vec<u8>, usize, usize),
+    selection: (Vec<u8>, usize, usize),
     kind: ConstructionRecipeKind,
 ) -> Vec<DatumInputPick> {
-    let bulk = format!("{FOLDER}/BulkStream.dat");
-    let stream = crate::ids::native_scope(&bulk);
-    let meta = crate::ids::native_scope(&format!("{FOLDER}/MetaStream.dat"));
+    let stream = stream();
     let real = |value| ReadField::Value(FiniteReal::new(value).unwrap());
     let mut reference = vec![1];
     reference.extend_from_slice(&u64::from(input).to_le_bytes());
@@ -138,6 +142,27 @@ fn axis_input(
         }],
         ..DesignWorkAxisConstruction::default()
     });
+    read_scope(&scope, selection, kind, (&[], &[], &[]))
+}
+
+fn stream() -> String {
+    crate::ids::native_scope(&format!("{FOLDER}/BulkStream.dat"))
+}
+
+/// What the inputs of `scope` name beside the recipe selection at record 200.
+fn read_scope(
+    scope: &DesignParameterScope,
+    (bytes, record_at, name_at): (Vec<u8>, usize, usize),
+    kind: ConstructionRecipeKind,
+    (decals, groups, bodies): (
+        &[DesignDecalImage],
+        &[DesignConstructionOperandGroup],
+        &[DesignBodyRecipeOperand],
+    ),
+) -> Vec<DatumInputPick> {
+    let bulk = format!("{FOLDER}/BulkStream.dat");
+    let stream = stream();
+    let meta = crate::ids::native_scope(&format!("{FOLDER}/MetaStream.dat"));
     let recipe = ConstructionRecipe {
         id: format!("{stream}:construction-recipe#{name_at}"),
         byte_offset: u64::try_from(name_at).unwrap(),
@@ -170,12 +195,15 @@ fn axis_input(
         read(
             &ctx,
             scan,
-            std::slice::from_ref(&scope),
+            std::slice::from_ref(scope),
             DatumInputRecords {
                 headers: std::slice::from_ref(&header),
                 recipes: std::slice::from_ref(&recipe),
                 sketch_points: &[],
                 types: &types,
+                decals,
+                groups,
+                bodies,
             },
         )
         .unwrap()
@@ -277,4 +305,116 @@ fn a_recipe_input_of_an_axis_is_sought_where_its_rule_puts_it() {
             locus,
         );
     }
+}
+
+const BODY: u32 = 220;
+const TARGET_GROUP: u32 = 120;
+
+/// What the target group of a Decal with the `members` names. Its placement
+/// has the centre (1, 2, 3) cm and the normal +z.
+fn decal_targets(members: &[u32], placed: bool) -> Vec<DatumInputPick> {
+    let stream = stream();
+    let mut image = cadmpeg_core::json!({
+        "id": format!("{stream}:decal#0"), "scope_record_index": 1,
+        "scope_layout": "compact", "asset_reference_offset": 222,
+        "scope_code": 1, "scope_code_offset": 232, "target_group_record_index": TARGET_GROUP,
+        "target_group_reference_offset": 234, "asset_class_tag": "258",
+        "asset_record_index": 17, "asset_byte_offset": 100, "asset_frame_length": 30,
+        "asset_entity_suffix": 50, "asset_entity_reference_offset": 120,
+        "name_class_tag": "279", "name_record_index": 18, "name_byte_offset": 130,
+        "name_frame_length": 41, "asset_name": "mark.png", "asset_name_offset": 155
+    });
+    if placed {
+        image["placement"] = cadmpeg_core::json!({
+            "byte_offset": 0, "class_tag": "267", "type_version": 7, "vertex_count": 3, "ordinal": 1,
+            "u_axis": [2.0, 0.0, 0.0], "v_axis": [0.0, 1.0, 0.0],
+            "flag_bytes": cadmpeg_ir::native::bytes::NativeBytes::from([1u8, 0, 0]),
+            "scalar_separator": 1, "reference_separator": 1, "normal_gap": 4,
+            "normal": [0.0, 0.0, 1.0], "origin": [1.0, 2.0, 3.0], "image_name": "mark",
+            "triangle_index_count": 3
+        });
+    }
+    let image: DesignDecalImage = json::from_value(image).unwrap();
+    let mut group = crate::test_support::extrusion::group(
+        0,
+        TARGET_GROUP,
+        members,
+        DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_A),
+    );
+    group.id = format!("{stream}:group#{TARGET_GROUP}");
+    group.scope_record_index = 1;
+    let body: DesignBodyRecipeOperand = json::from_value(cadmpeg_core::json!({
+        "id": format!("{stream}:body-recipe#220"), "scope_record_index": 1,
+        "scope_reference_ordinal": 0, "record_index": BODY, "byte_offset": 0, "class_tag": "365",
+        "asset_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "asset_id_offset": 44,
+        "context_id": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "context_id_offset": 150,
+        "references": [{
+            "design_reference": 301, "design_reference_offset": 25, "form": 33, "form_offset": 33
+        }],
+        "nested_record_index": BODY + 3, "nested_record_index_offset": 38, "recipe_id": "recipe",
+        "next_record_index": BODY + 4, "next_byte_offset": 240
+    }))
+    .unwrap();
+    let scope = DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#1"),
+        DesignFeatureKind::Decal,
+        1,
+    );
+    read_scope(
+        &scope,
+        selection(b"face_recipe_data", &[0, -1]),
+        ConstructionRecipeKind::Face,
+        (
+            std::slice::from_ref(&image),
+            std::slice::from_ref(&group),
+            std::slice::from_ref(&body),
+        ),
+    )
+}
+
+fn facing(sole: bool) -> DatumLocus {
+    DatumLocus::Facing {
+        point: Point3::new(10.0, 20.0, 30.0),
+        normal: Vector3::new(0.0, 0.0, 1.0),
+        sole,
+    }
+}
+
+#[test]
+fn a_recipe_target_of_a_decal_is_sought_at_the_centre_of_its_placement() {
+    assert_recipe(
+        &decal_targets(&[SELECTION], true),
+        SELECTION,
+        ConstructionRecipeKind::Face,
+        facing(true),
+    );
+    assert!(decal_targets(&[SELECTION], false).is_empty());
+}
+
+#[test]
+fn a_decal_names_each_member_of_its_target_group() {
+    let picks = decal_targets(&[SELECTION, BODY, 230], true);
+    let [recipe, body, other] = picks.as_slice() else {
+        panic!("three targets, found {picks:?}")
+    };
+    assert_recipe(
+        std::slice::from_ref(recipe),
+        SELECTION,
+        ConstructionRecipeKind::Face,
+        facing(false),
+    );
+    assert_eq!(
+        (body.record_index, &body.name),
+        (
+            BODY,
+            &DatumInputName::Body(DatumBody {
+                design_references: vec![301],
+                locus: facing(false),
+            })
+        )
+    );
+    assert_eq!(
+        (other.record_index, &other.name),
+        (230, &DatumInputName::Unread)
+    );
 }

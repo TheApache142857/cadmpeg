@@ -2905,6 +2905,9 @@ fn extend_related_design_records(
             recipes: &prereqs.construction_recipes,
             sketch_points,
             types: &prereqs.design_types,
+            decals: &design.design_decal_images,
+            groups: &design.design_construction_operand_groups,
+            bodies: &design.design_body_recipe_operands,
         },
     )?;
     crate::history::datum_inputs::bind(

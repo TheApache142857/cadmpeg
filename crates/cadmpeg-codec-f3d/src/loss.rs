@@ -483,6 +483,8 @@ pub(crate) enum F3dLossCode {
     FeatureDatumRecipeAssumed,
     /// A simple datum face recipe selects its sole referenced candidate.
     FeatureDatumReferencedFaceAssumed,
+    /// A Decal target selects the face that agrees with the placement, or that its names alone select.
+    FeatureDecalTargetAssumed,
     /// Ordering one owner scope's Design parameters exceeded its local work cap.
     ParameterOrderBudgetExceeded,
     /// An ASM history span stays opaque because record framing failed.
@@ -2010,6 +2012,7 @@ impl F3dLossCode {
             Self::FeatureDatumElementUnresolved => "feature.datum-element-unresolved",
             Self::FeatureDatumRecipeAssumed => "feature.datum-recipe-assumed",
             Self::FeatureDatumReferencedFaceAssumed => "feature.datum-referenced-face-assumed",
+            Self::FeatureDecalTargetAssumed => "feature.decal-target-assumed",
             Self::FaceRecipeMatchWorkExceeded => "feature.face-recipe-work-exceeded",
             Self::ParameterOrderBudgetExceeded => "parameter.order-budget-exceeded",
             Self::HistoryRecordFramingFailed => "history.record-framing-failed",
@@ -2922,6 +2925,7 @@ impl F3dLossCode {
             | Self::FeatureDeleteFaceUnconfirmed
             | Self::FeatureDeleteFaceTransitionFacesAssumed
             | Self::FeatureDatumReferencedFaceAssumed
+            | Self::FeatureDecalTargetAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
             | Self::FeatureShellRemovedFaceUnresolved
@@ -3856,6 +3860,7 @@ impl F3dLossCode {
             | Self::FeatureDeleteFaceUnconfirmed
             | Self::FeatureDeleteFaceTransitionFacesAssumed
             | Self::FeatureDatumReferencedFaceAssumed
+            | Self::FeatureDecalTargetAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
             | Self::FeatureShellRemovedFaceUnresolved
@@ -4753,6 +4758,7 @@ mod tests {
                 "feature.datum-element-unresolved",
                 "feature.datum-recipe-assumed",
                 "feature.datum-referenced-face-assumed",
+                "feature.decal-target-assumed",
                 "parameter.order-budget-exceeded",
                 "history.record-framing-failed",
                 "design.body-binding-unresolved",

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The entities that the records a datum takes as its inputs select.
+//! The entities that the records a datum takes as its inputs, or a Decal as
+//! its targets, select.
 
 use serde::{Deserialize, Serialize};
 

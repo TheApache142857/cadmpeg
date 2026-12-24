@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The entities that the inputs of datum features name in their input states.
+//! The entities that the inputs of datum features and the targets of Decals
+//! name in their input states.
 
 use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
-use super::face_operand_history::bind_historical_recipe_reference_candidates;
+use super::face_operand_history::{
+    bind_historical_recipe_reference_candidates, historical_recipe_faces,
+};
 use super::face_resolution::historical_brep_source;
-use super::recipe_index::RecipeTopologyCache;
+use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::{
     complete_face_boundaries, endpoint_index, BoundaryEdges, EdgeEndpoints,
 };
 use super::vertex_recipes::unique_historical_vertex_position;
 use crate::design::decode::operands::datum_inputs::{
-    DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
+    DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
 };
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
+use crate::history_records::{AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface};
 use crate::ids::{native_stream, DEFAULT_STREAM};
 use crate::records::dimensions::reference_lanes;
 use crate::records::entity_header::DesignFeatureTimeline;
@@ -35,6 +38,14 @@ const EPS_DATUM_INPUT_MM: f64 = 1.0e-6;
 /// Largest deviation of the cosine between the direction of a datum and that
 /// of an entity that one of its inputs selects from its exact value.
 const EPS_DATUM_INPUT_AXIS: f64 = 1.0e-9;
+
+/// Largest distance, in millimetres, between the centre of a Decal and the
+/// plane of the face that holds it.
+const EPS_DECAL_CENTER_MM: f64 = 1.0e-5;
+
+/// Largest depth, as a part of the radius, of the centre of a Decal under the
+/// cylinder that holds it. The centre lies on a chord of the display mesh.
+const DECAL_CHORD_DEPTH: f64 = 1.0e-2;
 
 /// The sine of the angle whose cosine is `1 - EPS_DATUM_INPUT_AXIS`.
 const DATUM_INPUT_LINE_SINE: f64 = 4.472_135_953_881_546e-5;
@@ -58,11 +69,14 @@ pub(crate) fn bind(
     let states = input_states(scopes, &picks, timelines, histories);
     let mut jobs = Vec::new();
     for (position, pick) in picks.iter().enumerate() {
-        let DatumInputName::Recipe(recipe) = &pick.name else {
+        if !matches!(
+            pick.name,
+            DatumInputName::Recipe(_) | DatumInputName::Body(_)
+        ) {
             continue;
-        };
+        }
         for (&history, &state) in states.get(&pick.scope).into_iter().flatten() {
-            jobs.push((history, state, (position, recipe)));
+            jobs.push((history, state, (position, &pick.name)));
         }
     }
     let batches = visit_histories_with_topology(
@@ -78,8 +92,17 @@ pub(crate) fn bind(
             };
             let surroundings = Surroundings::new(topology);
             let mut recipe_topologies = RecipeTopologyCache::default();
-            for (pick, recipe) in group {
-                match surroundings.select(recipe, &mut recipe_topologies) {
+            for (pick, name) in group {
+                let selected = match name {
+                    DatumInputName::Recipe(recipe) => {
+                        surroundings.select(recipe, &mut recipe_topologies)
+                    }
+                    DatumInputName::Body(body) => {
+                        surroundings.select_of_body(body, &mut recipe_topologies)
+                    }
+                    DatumInputName::Unread | DatumInputName::SketchPoint(_) => Ok(None),
+                };
+                match selected {
                     Ok(Some((kind, slot, ranked))) => out.push(Ok(Found {
                         pick,
                         history,
@@ -113,7 +136,7 @@ pub(crate) fn bind(
             .and_then(|entities| entities.into_values().next());
         let point_native_id = match pick.name {
             DatumInputName::SketchPoint(id) => Some(id),
-            DatumInputName::Unread | DatumInputName::Recipe(_) => None,
+            DatumInputName::Unread | DatumInputName::Recipe(_) | DatumInputName::Body(_) => None,
         };
         let Some(scope) = scopes.get_mut(pick.scope) else {
             continue;
@@ -273,16 +296,33 @@ impl<'a> Surroundings<'a> {
             ),
             ConstructionRecipeKind::Body => return Ok(None),
         };
-        let agreeing = named
+        let mut agreeing = named
             .iter()
             .copied()
             .filter(|&slot| self.agrees(kind, slot, recipe.locus))
             .collect::<Vec<_>>();
-        if let [slot] = agreeing.as_slice() {
-            let unchecked = kind == DesignDatumEntityKind::Edge
-                && named
+        let mut by_name = false;
+        if let DatumLocus::Facing {
+            point,
+            normal,
+            sole,
+        } = recipe.locus
+        {
+            if agreeing.is_empty() && kind == DesignDatumEntityKind::Face {
+                by_name = true;
+                agreeing = named
                     .iter()
-                    .any(|&edge| self.edge_is_unchecked(edge, recipe.locus));
+                    .copied()
+                    .filter(|&face| !sole || self.faces(face, point, normal).is_none())
+                    .collect();
+            }
+        }
+        if let [slot] = agreeing.as_slice() {
+            let unchecked = by_name
+                || kind == DesignDatumEntityKind::Edge
+                    && named
+                        .iter()
+                        .any(|&edge| self.edge_is_unchecked(edge, recipe.locus));
             return Ok(Some((kind, *slot, unchecked)));
         }
         let ranks = agreeing
@@ -306,6 +346,66 @@ impl<'a> Surroundings<'a> {
         Ok(leader
             .filter(|_| leading.next().is_none())
             .map(|slot| (kind, slot, true)))
+    }
+
+    /// The one face that the references of `body` name and that agrees with
+    /// its locus.
+    fn select_of_body(
+        &self,
+        body: &DatumBody,
+        recipe_topologies: &mut RecipeTopologyCache<'a>,
+    ) -> Result<Option<(DesignDatumEntityKind, i64, bool)>, CodecError> {
+        let mut named = BTreeSet::new();
+        for reference in &body.design_references {
+            let faces = historical_recipe_faces(
+                *reference,
+                self.topology,
+                recipe_topologies,
+                ReferenceJoin::Plain,
+            )?;
+            named.extend(faces.iter().filter_map(|face| stable_ref(face.as_str())));
+        }
+        let mut agreeing = named
+            .into_iter()
+            .filter(|face| self.boundaries.contains_key(face))
+            .filter(|&face| self.face_agrees(face, body.locus));
+        let face = agreeing.next().filter(|_| agreeing.next().is_none());
+        Ok(face.map(|face| (DesignDatumEntityKind::Face, face, false)))
+    }
+
+    /// Whether `face` holds the centre `point` of a Decal with its outward
+    /// normal there along `normal`. `None` for a face that is neither a plane
+    /// nor a cylinder.
+    fn faces(&self, face: i64, point: Point3, normal: Vector3) -> Option<bool> {
+        let sample = self
+            .topology
+            .face_samples
+            .iter()
+            .find(|sample| sample.face == face)?;
+        let (outward, held) = match &sample.surface {
+            HistoricalFaceSurface::Plane(plane) => {
+                let axis = Vector3::from(*plane.frame().axis());
+                let height = point.vector_from(plane.origin().get()).dot(axis);
+                (axis, height.abs() <= EPS_DECAL_CENTER_MM)
+            }
+            HistoricalFaceSurface::Cylinder(cylinder) => {
+                let axis = Vector3::from(*cylinder.frame().axis());
+                let from_origin = point.vector_from(cylinder.origin().get());
+                let radial = from_origin - axis.scale(from_origin.dot(axis));
+                let Some(outward) = radial.unit() else {
+                    return Some(false);
+                };
+                let radius = cylinder.radius().get();
+                let depth = radius - radial.norm();
+                (
+                    outward,
+                    (-EPS_DECAL_CENTER_MM..=radius * DECAL_CHORD_DEPTH).contains(&depth),
+                )
+            }
+            _ => return None,
+        };
+        let cosine = outward.dot(normal) * if sample.reversed { -1.0 } else { 1.0 };
+        Some(held && cosine >= 1.0 - EPS_DATUM_INPUT_AXIS)
     }
 
     /// The edges whose every face carries a name of `lanes`.
@@ -429,6 +529,9 @@ impl<'a> Surroundings<'a> {
             DatumLocus::Axis(point, direction) => {
                 normal_to(point, direction) || on_line(point, direction)
             }
+            DatumLocus::Facing { point, normal, .. } => {
+                self.faces(face, point, normal) == Some(true)
+            }
         }
     }
 
@@ -444,7 +547,7 @@ impl<'a> Surroundings<'a> {
             DatumLocus::Line(point, direction) | DatumLocus::Axis(point, direction) => {
                 straight.is_some_and(|line| same_line(line, (point, direction)))
             }
-            DatumLocus::Normal(..) => false,
+            DatumLocus::Normal(..) | DatumLocus::Facing { .. } => false,
         }
     }
 
