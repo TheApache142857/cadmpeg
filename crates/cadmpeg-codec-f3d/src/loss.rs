@@ -896,6 +896,8 @@ pub(crate) enum F3dLossCode {
     HistoryTimelineGroupNestingAssumed,
     /// A new-component creation step stores a flag byte that this reader does not interpret; the occurrence its carrier reference names is the component's occurrence.
     HistoryNewComponentStepFlagAssumed,
+    /// A version 3 `ExternalDerived` record is read by an assumed layout; its source document, sources, and scopes follow from it.
+    HistoryExternalDeriveLayoutAssumed,
     /// The stored state after a timeline item has no evaluation.
     HistoryStateUnread,
     /// The stored states after the items of a timeline have no evaluations.
@@ -1407,11 +1409,11 @@ pub(crate) enum F3dLossCode {
     FeatureSplitSketchNormalAssumed,
     /// The one number of a selection names a design object and an edge or a face of the input state and is read as the design object.
     FeatureSelectionSketchOrBodyAssumed,
-    /// A `DerivedContext` record that a feature links is read in the form
-    /// that the version of its base type is assumed to select. The document
-    /// that it names is read as the source of its derive, and a body element
-    /// with the source identity of the root component element as a body in
-    /// it. Records are read as naming one
+    /// A derive record that a feature links is read in the form that the
+    /// version of its type, or of its base type, is assumed to select. The
+    /// document that it names is read as the source of its derive, and a body
+    /// element with the source identity of the root component element as a
+    /// body in it. Records are read as naming one
     /// document, one of several definitions as that document, or none.
     FeatureDerivedSourceAssumed,
     /// A `SurfaceExtend` scope stores a nonpositive extension distance and stays native.
@@ -2304,6 +2306,7 @@ impl F3dLossCode {
             Self::HistoryTimelineGroupUnread => "history.timeline-group-unread",
             Self::HistoryTimelineGroupNestingAssumed => "history.timeline-group-nesting-assumed",
             Self::HistoryNewComponentStepFlagAssumed => "history.new-component-step-flag-assumed",
+            Self::HistoryExternalDeriveLayoutAssumed => "history.external-derive-layout-assumed",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
@@ -3345,6 +3348,7 @@ impl F3dLossCode {
             | Self::HistoryTimelineGroupUnread
             | Self::HistoryTimelineGroupNestingAssumed
             | Self::HistoryNewComponentStepFlagAssumed
+            | Self::HistoryExternalDeriveLayoutAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -4068,6 +4072,7 @@ impl F3dLossCode {
             | Self::HistoryTimelineGroupUnread
             | Self::HistoryTimelineGroupNestingAssumed
             | Self::HistoryNewComponentStepFlagAssumed
+            | Self::HistoryExternalDeriveLayoutAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -5005,6 +5010,7 @@ mod tests {
                 "history.timeline-group-unread",
                 "history.timeline-group-nesting-assumed",
                 "history.new-component-step-flag-assumed",
+                "history.external-derive-layout-assumed",
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",

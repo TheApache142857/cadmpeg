@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The links of derived features to their source documents, and those that the
-//! decoder reads from a `DerivedContext` record (f3d.md §1.5).
+//! decoder reads from a `DerivedContext` record (f3d.md §1.5) or from version `3`
+//! of an `ExternalDerived` record (f3d-open-items.md, DR-4548).
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -40,8 +41,13 @@ pub(super) const UNREAD_FRAME: &str = "the frame of the derived bodies";
 pub(super) const UNREAD_ASSOCIATIVITY: &str = "the associativity of the link";
 
 /// The reading of the record itself, on which each link rests.
-const READ_FORM: &str =
-    "the derive record is read in the form that the version of its base type is assumed to select";
+fn read_form(context: &DesignDerivedContext) -> &'static str {
+    if context.external_derived {
+        "the derive record is read in the layout that version 3 of its type is assumed to select (DR-4548)"
+    } else {
+        "the derive record is read in the form that the version of its base type is assumed to select"
+    }
+}
 
 /// A derive record with the position of each scope that it names.
 pub(super) struct Context<'a> {
@@ -72,6 +78,9 @@ impl<'a> Context<'a> {
         Some(scopes.map(|at| &self.record.scopes[*at]).collect())
     }
 }
+const COMPONENTS: &str = "the source occurrences and the scopes that insert them";
+
+const LISTED: &str = "the source components and joints that the derive record lists";
 
 /// The derive records by stream and record index.
 pub(super) type Contexts<'a> = HashMap<(&'a str, u32), Context<'a>>;
@@ -244,8 +253,9 @@ struct Sources {
     absent: Option<&'static str>,
 }
 
-/// The source elements that a derive operation names for its scopes `scopes`.
-fn sources(scopes: &[&DesignDerivedContextScope]) -> Sources {
+/// The source elements that the derive operation `context` names for its scopes
+/// `scopes`, and those that it names for no scope.
+fn sources(context: &DesignDerivedContext, scopes: &[&DesignDerivedContextScope]) -> Sources {
     let mut sources = Sources::default();
     let mut absent = false;
     for scope in scopes {
@@ -257,6 +267,8 @@ fn sources(scopes: &[&DesignDerivedContextScope]) -> Sources {
             };
             let held = match (source.kind, source.matches_source_identity) {
                 (DesignDerivedSourceKind::Sketch, _) => "a source sketch",
+                (DesignDerivedSourceKind::Occurrence, _) => COMPONENTS,
+                (DesignDerivedSourceKind::Component | DesignDerivedSourceKind::Joint, _) => LISTED,
                 (_, Some(false)) => "a source body with another source identity",
                 (_, None) => "a source body whose document the derive record does not settle",
                 _ if i64::try_from(source.record_index).is_err() => {
@@ -269,6 +281,12 @@ fn sources(scopes: &[&DesignDerivedContextScope]) -> Sources {
             };
             sources.held.insert(held);
         }
+    }
+    if !context.component_scopes.is_empty() {
+        sources.held.insert(COMPONENTS);
+    }
+    if !context.listed_sources.is_empty() {
+        sources.held.insert(LISTED);
     }
     if sources.bodies.is_empty() && sources.held.is_empty() {
         sources.absent = Some("the source bodies (the derive record names none for the feature)");
@@ -304,14 +322,14 @@ pub(super) fn linked(
         bodies,
         held,
         absent,
-    } = sources(scopes);
+    } = sources(context, scopes);
     let mut unread = absent.into_iter().collect::<Vec<_>>();
     let mut unstated = held.into_iter().collect::<Vec<_>>();
     let (source, assumed, field) = if let Some(picks) = source_selection(&bodies, &[], &definition)
     {
         (
             LinkSource::Elements(picks),
-            format!("{READ_FORM}, the document `{name}` that it names as the source of the derive, and the bodies with the source identity of its root component as the source bodies (DR-4509)"),
+            format!("{}, the document `{name}` that it names as the source of the derive, and the bodies with the source identity of its root component as the source bodies (DR-4509)", read_form(context)),
             "value.origin.source",
         )
     } else {
@@ -323,7 +341,10 @@ pub(super) fn linked(
         unread.append(&mut unstated);
         (
             source,
-            format!("{READ_FORM}, and the document `{name}` that it names as the source of the derive (DR-4509)"),
+            format!(
+                "{}, and the document `{name}` that it names as the source of the derive (DR-4509)",
+                read_form(context)
+            ),
             "value.origin.document",
         )
     };
@@ -336,8 +357,8 @@ pub(super) fn linked(
     }
 }
 
-/// State the timeline item of each derive record without a scope as a link
-/// that stores no bodies, and add it to `incomplete`. The item of a record
+/// State the timeline item of each derive record without a derived base scope
+/// as a link that stores no bodies, and add it to `incomplete`. The item of a record
 /// that a derived base scope of `scopes` names as its owner stays native.
 pub(super) fn link_items(
     documents: &mut BTreeMap<String, Projected>,

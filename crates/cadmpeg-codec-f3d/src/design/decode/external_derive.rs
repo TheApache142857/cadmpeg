@@ -26,7 +26,7 @@ pub(super) const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
 pub(super) const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 /// Kind string that distinguishes a derive record from the other records of
 /// its type.
-const KIND: &str = "ExternalDerived";
+pub(super) const KIND: &str = "ExternalDerived";
 /// UTF-16 code units of [`KIND`].
 const KIND_UNITS: u32 = 15;
 
