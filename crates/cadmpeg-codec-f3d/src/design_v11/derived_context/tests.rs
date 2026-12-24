@@ -121,7 +121,7 @@ fn link(
         &Context::new(context).scopes(led.iter().copied()).unwrap(),
     );
     let form = if context.external_derived {
-        "the derive record is read in the layout that version 3 of its type is assumed to select (DR-4548)"
+        "the derive record is read in the layout that the stored versions of its types are assumed to select (DR-4548 for version 3, DR-4764 for versions 0 to 2)"
     } else {
         "the derive record is read in the form that the version of its base type is assumed to select"
     };

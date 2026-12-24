@@ -18,10 +18,13 @@ use super::meta::metadata_for_bulk_stream;
 
 /// Type GUID of the record that holds a derive operation.
 pub(crate) const EXTERNAL_DERIVE_TYPE: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
-/// A version of the derive record that has a reader.
+/// A version of the derive record that has a reader: [`super::derived_context`],
+/// except where stated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ExternalDeriveVersion {
-    /// Version `3`, which [`super::derived_context`] reads.
+    Zero,
+    One,
+    Two,
     Three,
     /// Version `4`, which [`parse_frame`] reads.
     Four,
@@ -31,6 +34,9 @@ impl ExternalDeriveVersion {
     /// `None` for a version without a reader.
     fn new(version: u32) -> Option<Self> {
         match version {
+            0 => Some(Self::Zero),
+            1 => Some(Self::One),
+            2 => Some(Self::Two),
             3 => Some(Self::Three),
             4 => Some(Self::Four),
             _ => None,
@@ -133,9 +139,9 @@ pub(crate) fn decode_external_derives(
     Ok(derives)
 }
 
-/// The result count of the derive record `record_index` in `frame`, and the
-/// offset after its result run.
-pub(super) fn results(frame: &[u8], record_index: u32) -> Option<(usize, usize)> {
+/// The offset after the indexed header of the derive record `record_index` in
+/// `frame` and the zero bytes that follow it.
+pub(super) fn after_header(frame: &[u8], record_index: u32) -> Option<usize> {
     let (tag, after_tag) = lp_ascii(frame, 0)?;
     if tag.len() != 3
         || !tag.bytes().all(|byte| byte.is_ascii_digit())
@@ -145,8 +151,17 @@ pub(super) fn results(frame: &[u8], record_index: u32) -> Option<(usize, usize)>
             .get(HEADER_LEN..prefix::RESULT_MARKER)?
             .iter()
             .any(|byte| *byte != 0)
-        || *frame.get(prefix::RESULT_MARKER)? != prefix::RESULT_MARKER_VALUE
     {
+        return None;
+    }
+    Some(prefix::RESULT_MARKER)
+}
+
+/// The result count of the derive record `record_index` in `frame`, and the
+/// offset after its result run.
+pub(super) fn results(frame: &[u8], record_index: u32) -> Option<(usize, usize)> {
+    let marker = after_header(frame, record_index)?;
+    if *frame.get(marker)? != prefix::RESULT_MARKER_VALUE {
         return None;
     }
     let count = usize::try_from(View::u32_le_at(frame, prefix::RESULT_COUNT)?).ok()?;

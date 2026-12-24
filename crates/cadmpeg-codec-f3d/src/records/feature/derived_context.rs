@@ -130,7 +130,7 @@ pub(crate) struct DesignDerivedContextScope {
 #[serde(try_from = "Wire")]
 pub(crate) struct DesignDerivedContext {
     pub(crate) id: String,
-    /// Whether this is an `ExternalDerived` record of version `3`.
+    /// Whether this is an `ExternalDerived` record, of a version from `0` to `3`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) external_derived: bool,
     pub(crate) byte_offset: u64,

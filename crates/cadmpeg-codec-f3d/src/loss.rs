@@ -896,7 +896,7 @@ pub(crate) enum F3dLossCode {
     HistoryTimelineGroupNestingAssumed,
     /// A new-component creation step stores a flag byte that this reader does not interpret; the occurrence its carrier reference names is the component's occurrence.
     HistoryNewComponentStepFlagAssumed,
-    /// A version 3 `ExternalDerived` record is read by an assumed layout; its source document, sources, and scopes follow from it.
+    /// An `ExternalDerived` record of a version from 0 to 3 is read by an assumed layout; its source document, sources, and scopes follow from it.
     HistoryExternalDeriveLayoutAssumed,
     /// The stored state after a timeline item has no evaluation.
     HistoryStateUnread,
