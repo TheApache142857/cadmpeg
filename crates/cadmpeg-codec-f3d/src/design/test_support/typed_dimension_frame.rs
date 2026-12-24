@@ -92,8 +92,8 @@ pub(crate) struct Frame {
     pub(crate) kind: Kind,
     /// Every reference in the eleven-byte form in place of the typed form.
     pub(crate) plain_references: bool,
-    /// The companion interval ends this many bytes after the paired header,
-    /// in place of after the paired part.
+    /// The parameter owner starts this many bytes after the paired header, in
+    /// place of after the paired part.
     pub(crate) end_after_paired: Option<u64>,
     pub(crate) primary_class: [u8; 3],
     pub(crate) head_fill: u8,
@@ -108,8 +108,9 @@ pub(crate) struct Frame {
     pub(crate) owner_type: &'static str,
     /// The type under which the metastream registers `OWNER`.
     pub(crate) owner_registration: &'static str,
-    /// The record index of the companion that holds the frame.
-    pub(crate) holding_companion: u32,
+    /// The record index of the companion that holds the frame, or no companion
+    /// with a payload.
+    pub(crate) holding_companion: Option<u32>,
     /// Bytes that the owned payload of the holding companion stops short
     /// of the parameter owner.
     pub(crate) payload_shortfall: u64,
@@ -127,6 +128,8 @@ pub(crate) struct Frame {
     pub(crate) flag: u8,
     pub(crate) after_flag: u8,
     pub(crate) sketch_headers: Vec<u32>,
+    /// Whether the record index holds the frame.
+    pub(crate) indexed: bool,
 }
 
 impl Default for Frame {
@@ -147,7 +150,7 @@ impl Default for Frame {
             owner: OWNER,
             owner_type: OWNER_TYPE,
             owner_registration: OWNER_TYPE,
-            holding_companion: COMPANION,
+            holding_companion: Some(COMPANION),
             payload_shortfall: 0,
             stored_member_count: None,
             returns: vec![SECOND, FIRST],
@@ -163,6 +166,7 @@ impl Default for Frame {
             flag: 0,
             after_flag: 0,
             sketch_headers: vec![SKETCH],
+            indexed: true,
         }
     }
 }
@@ -198,9 +202,9 @@ impl Frame {
     }
 
     /// The stream bytes: the companion prefix, the frame, and the owner record
-    /// that ends the companion's interval. Returns the bytes and the owner
-    /// offset.
-    pub(crate) fn stream(&self) -> (Vec<u8>, u64) {
+    /// that ends the companion's interval. Returns the bytes, the owner offset,
+    /// and the offset of the paired header.
+    pub(crate) fn stream(&self) -> (Vec<u8>, u64, u64) {
         let mut bytes = vec![0; PAYLOAD];
         indexed_header(&mut bytes, self.primary_class, FRAME);
         bytes.extend_from_slice(&[self.head_fill, 0, 0, 0, 0, 0, 0, 0]);
@@ -252,10 +256,13 @@ impl Frame {
             |length| paired_offset + length,
         );
         bytes.resize(bytes.len() + 64, 0);
-        (bytes, owner_offset)
+        (bytes, owner_offset, paired_offset)
     }
 
     pub(crate) fn metastream(&self) -> Vec<u8> {
+        let (_, _, paired_offset) = self.stream();
+        let primary = [(u64::from(FRAME), u64::try_from(PAYLOAD).unwrap())];
+        let secondary = [(u64::from(FRAME), paired_offset)];
         let asset_settings = self.asset_settings.map(u64::from);
         let frame = [u64::from(FRAME)];
         let mut owners = vec![u64::from(UNGOVERNED_OWNER)];
@@ -265,14 +272,14 @@ impl Frame {
         } else if self.owner_registration == SKETCH_TYPE {
             sketches.push(u64::from(OWNER));
         }
-        let registered = |kind: Kind| {
-            if self.kind == kind {
+        let registered = |class: [u8; 3]| {
+            if self.primary_class == class {
                 &frame[..]
             } else {
                 &[][..]
             }
         };
-        crate::test_support::streams_fixture::design_metastream_with_magic(
+        crate::test_support::streams_fixture::design_metastream_with_index(
             &[
                 (
                     ASSET_SETTINGS,
@@ -281,8 +288,8 @@ impl Frame {
                     "CommonData",
                     asset_settings.as_slice(),
                 ),
-                (LINEAR_FRAME, "", 0, "MSketch", registered(Kind::Linear)),
-                (ANGULAR_FRAME, "", 0, "MSketch", registered(Kind::Angular)),
+                (LINEAR_FRAME, "", 0, "MSketch", registered(LINEAR_CLASS)),
+                (ANGULAR_FRAME, "", 0, "MSketch", registered(ANGULAR_CLASS)),
                 (PAIRED, "", 0, "MSketch", &[]),
                 (
                     POINT,
@@ -297,9 +304,14 @@ impl Frame {
                 ),
                 (OWNER_TYPE, "", 0, "Design", &owners),
                 (SKETCH_TYPE, "", 0, "MSketch", &sketches),
-                (DIAMETER_FRAME, "", 0, "MSketch", registered(Kind::Diameter)),
-                (RADIAL_FRAME, "", 0, "MSketch", registered(Kind::Radial)),
+                (DIAMETER_FRAME, "", 0, "MSketch", registered(DIAMETER_CLASS)),
+                (RADIAL_FRAME, "", 0, "MSketch", registered(RADIAL_CLASS)),
             ],
+            if self.indexed {
+                (&primary, &secondary)
+            } else {
+                (&[], &[])
+            },
             TYPED_MAGIC,
         )
     }
@@ -316,7 +328,7 @@ impl Frame {
             &[DesignEntityHeader],
         ) -> Vec<DesignDimensionAnnotationFrame>,
     ) -> Vec<DesignDimensionAnnotationFrame> {
-        let (bytes, owner_offset) = self.stream();
+        let (bytes, owner_offset, _) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
         let owners = [owner(
             OWNER,
@@ -324,7 +336,7 @@ impl Frame {
             dimension.record_index,
             COMPANION,
         )];
-        let companions = [self.holder()];
+        let companions = self.holder();
         let points = [point(FIRST), point(SECOND)];
         let parameters = [dimension];
         let headers = self
@@ -356,7 +368,7 @@ impl Frame {
 
     /// The codes of the losses that decoding the stream charges.
     pub(crate) fn losses(&self) -> Vec<cadmpeg_ir::report::loss::LossKind> {
-        let (bytes, owner_offset) = self.stream();
+        let (bytes, owner_offset, _) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
         let owners = [owner(
             OWNER,
@@ -364,7 +376,7 @@ impl Frame {
             dimension.record_index,
             COMPANION,
         )];
-        let companions = [self.holder()];
+        let companions = self.holder();
         let points = [point(FIRST), point(SECOND)];
         let parameters = [dimension];
         let headers = [sketch(SKETCH)];
@@ -387,18 +399,18 @@ impl Frame {
     }
 
     /// The companion that holds the frame, with its owned payload.
-    fn holder(&self) -> DesignParameterCompanion {
-        let (_, owner_offset) = self.stream();
-        companion(
-            self.holding_companion,
-            owner_offset - self.payload_shortfall,
-        )
+    fn holder(&self) -> Vec<DesignParameterCompanion> {
+        let (_, owner_offset, _) = self.stream();
+        self.holding_companion
+            .map(|holder| companion(holder, owner_offset - self.payload_shortfall))
+            .into_iter()
+            .collect()
     }
 
     /// The native records of the fixture document with the frames that the
     /// reader admits.
     pub(crate) fn native(&self) -> crate::native::F3dNative {
-        let (_, owner_offset) = self.stream();
+        let (_, owner_offset, _) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
         crate::native::F3dNative {
             design_parameter_owners: vec![owner(
@@ -408,7 +420,7 @@ impl Frame {
                 COMPANION,
             )],
             design_parameters: vec![dimension],
-            design_parameter_companions: vec![self.holder()],
+            design_parameter_companions: self.holder(),
             sketch_points: vec![point(FIRST), point(SECOND)],
             design_entity_headers: vec![sketch(SKETCH)],
             design_dimension_annotation_frames: self.decode(),

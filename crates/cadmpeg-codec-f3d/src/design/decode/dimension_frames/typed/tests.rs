@@ -64,7 +64,7 @@ fn an_eleven_byte_reference_frame_is_no_typed_frame() {
 }
 
 #[test]
-fn a_paired_header_at_the_end_of_the_companion_keeps_the_native_dimension() {
+fn a_paired_header_at_the_parameter_owner_keeps_the_native_dimension() {
     assert!(Frame {
         end_after_paired: Some(0),
         ..Frame::default()
@@ -73,7 +73,7 @@ fn a_paired_header_at_the_end_of_the_companion_keeps_the_native_dimension() {
 }
 
 #[test]
-fn a_paired_part_past_the_end_of_the_companion_keeps_the_native_dimension() {
+fn a_paired_part_that_runs_into_the_parameter_owner_keeps_the_native_dimension() {
     for length in [11, 138] {
         assert!(Frame {
             end_after_paired: Some(length),
@@ -345,13 +345,29 @@ fn an_owner_reference_to_an_owner_without_a_dimension_parameter_keeps_the_native
 }
 
 #[test]
-fn a_frame_in_the_payload_of_a_companion_of_no_dimension_keeps_the_native_dimension() {
-    assert!(!Frame::default().is_refused());
-    assert!(Frame {
-        holding_companion: COMPANION + 1,
-        ..Frame::default()
+fn a_frame_states_the_companion_whose_payload_holds_it() {
+    let holder = |frame: Frame| {
+        let frames = frame.decode();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].governing_companion_record_index, COMPANION);
+        frames[0].companion_record_index
+    };
+    for holding_companion in [Some(COMPANION), Some(COMPANION + 1), None] {
+        assert_eq!(
+            holder(Frame {
+                holding_companion,
+                ..Frame::default()
+            }),
+            holding_companion
+        );
     }
-    .is_refused());
+    assert_eq!(
+        holder(Frame {
+            payload_shortfall: 1,
+            ..Frame::default()
+        }),
+        None
+    );
 }
 
 #[test]
@@ -508,6 +524,14 @@ fn a_typed_frame_that_the_reader_admits_passes_native_validation() {
             flag: 1,
             ..Frame::default()
         },
+        Frame {
+            holding_companion: None,
+            ..Frame::default()
+        },
+        Frame {
+            payload_shortfall: 1,
+            ..Frame::default()
+        },
     ] {
         let native = frame.native();
         assert_eq!(native.design_dimension_annotation_frames.len(), 1);
@@ -520,10 +544,26 @@ fn a_typed_frame_that_the_reader_admits_passes_native_validation() {
 }
 
 #[test]
-fn a_paired_part_past_the_owned_payload_keeps_the_native_dimension() {
-    assert!(!Frame::default().is_refused());
+fn a_typed_frame_after_its_parameter_owner_fails_native_validation() {
+    let frame = Frame {
+        holding_companion: None,
+        ..Frame::default()
+    };
+    let (_, owner_offset, paired_offset) = frame.stream();
+    let mut native = frame.native();
+    native.design_parameter_owners = vec![owner(
+        OWNER,
+        paired_offset,
+        parameter(owner_offset, Kind::Linear).record_index,
+        COMPANION,
+    )];
+    assert_eq!(frame_findings(native).len(), 1);
+}
+
+#[test]
+fn a_frame_outside_the_record_index_is_not_read() {
     assert!(Frame {
-        payload_shortfall: 1,
+        indexed: false,
         ..Frame::default()
     }
     .is_refused());
