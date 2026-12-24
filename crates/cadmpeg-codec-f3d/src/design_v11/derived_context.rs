@@ -44,7 +44,7 @@ pub(super) const UNREAD_ASSOCIATIVITY: &str = "the associativity of the link";
 /// The reading of the record itself, on which each link rests.
 fn read_form(context: &DesignDerivedContext) -> &'static str {
     if context.external_derived {
-        "the derive record is read in the layout that the stored versions of its types are assumed to select (DR-4548 for version 3, DR-4764 for versions 0 to 2)"
+        "the derive record is read in the layout that its `history.external-derive-layout-assumed` loss states"
     } else {
         "the derive record is read in the form that the version of its base type is assumed to select"
     }

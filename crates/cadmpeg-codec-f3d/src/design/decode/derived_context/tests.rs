@@ -2,8 +2,8 @@
 
 use super::{
     layout, parse, Bases, Layout, NameSlot, OperationLayout, Parsed, BODY_TYPE, COMPONENT_GUID,
-    CONTEXT_TYPE, JOINT_TYPE_GUID, KIND, OCCURRENCE_PLACEMENT_TYPE_GUID, OPERATION_BASE_TYPE_GUID,
-    OPERATION_KIND, SKETCH_TYPE,
+    CONTEXT_TYPE, JOINT_TYPE_GUID, KIND, OCCURRENCE_PLACEMENT_TYPE_GUID, OPERATION_KIND,
+    SKETCH_TYPE,
 };
 use crate::design::decode::external_derive::{ExternalDeriveVersion, EXTERNAL_DERIVE_TYPE};
 use crate::design::test_support::design_type;
@@ -34,6 +34,8 @@ const KEY: u64 = 7;
 /// identity of the root component element. A record of `SKETCH` or more is a sketch.
 type Body = (u64, bool);
 const SKETCH: u64 = 1000;
+
+const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
 
 /// A frame, and the offsets of its bytes that have one value.
 #[derive(Clone)]
@@ -1203,8 +1205,8 @@ fn the_type_and_its_version_select_the_layout() {
     assert_eq!(layout(&context(2, "Fusion"), Bases::default()), None);
 }
 
-/// The layouts of versions `0` to `2`, each with both forms of a source
-/// element that it can hold.
+/// The layouts of versions `0` to `2`, each with the forms of a source element
+/// that it can hold.
 fn old_layouts() -> Vec<(OperationLayout, DerivedContextForm)> {
     use ExternalDeriveVersion::{One, Two, Zero};
     let mut out = Vec::new();
@@ -1304,6 +1306,82 @@ fn an_older_external_derive_off_its_grammar_stays_unread() {
                 assert_eq!(read(&frame.bytes[..end]), None, "{layout:?} end {end}");
             }
         }
+    }
+}
+
+/// `bytes` with the reference at `at` in the other form.
+fn with_other_form(bytes: &[u8], at: usize) -> Vec<u8> {
+    let mut type_guid = Vec::new();
+    lp_ascii(&mut type_guid, UNKEPT);
+    let after = at + 9;
+    let mut out = bytes.to_vec();
+    if out[after..].starts_with(&type_guid) {
+        out.drain(after..after + type_guid.len());
+    } else {
+        out.splice(after..after, type_guid);
+    }
+    out
+}
+
+#[test]
+fn an_older_external_derive_reads_a_reference_only_in_the_form_of_its_version() {
+    let inserted = Inserted::Body(490, (855, true));
+    for (layout, form) in old_layouts() {
+        let bytes = operation_in((layout, form), inserted, [0; 4], LIST_TYPES).bytes;
+        let read = |bytes: &[u8]| super::parse_operation(bytes, RECORD, layout);
+        for target in [472u64, 490, 473] {
+            let start = [&[1], &target.to_le_bytes()[..]].concat();
+            let at = bytes
+                .windows(start.len())
+                .position(|window| window == start)
+                .unwrap();
+            let changed = with_other_form(&bytes, at);
+            assert_eq!(with_other_form(&changed, at), bytes);
+            assert_eq!(read(&changed), None, "{layout:?} {form:?} {target}");
+        }
+    }
+    // Version `3` admits both forms.
+    let bytes = operation(inserted, [0; 4], LIST_TYPES).bytes;
+    let start = reference(472);
+    let at = bytes
+        .windows(start.len())
+        .position(|window| window == start)
+        .unwrap();
+    assert!(parse_operation(&with_other_form(&bytes, at), RECORD).is_some());
+}
+
+#[test]
+fn a_source_element_of_version_0_stores_its_type_after_its_index() {
+    for slot in [NameSlot::Absent, NameSlot::Zero] {
+        let [zero, one] = [ExternalDeriveVersion::Zero, ExternalDeriveVersion::One]
+            .map(|version| OperationLayout { version, slot });
+        let inserted = Inserted::Body(490, (855, true));
+        let file = operation_in(
+            (zero, DerivedContextForm::Urn),
+            inserted,
+            [0; 4],
+            LIST_TYPES,
+        );
+        let read = |bytes: &[u8]| super::parse_operation(bytes, RECORD, zero).is_some();
+        assert!(read(&file.bytes));
+        let element = |inline, form| {
+            let mut frame = Frame::new(inline);
+            frame.element(form, (3, true), COMPONENT_GUID);
+            frame.bytes
+        };
+        let own = element(true, DerivedContextForm::Urn);
+        for form in [DerivedContextForm::Urn, DerivedContextForm::Key] {
+            assert!(!read(&respelled(&file.bytes, &own, &element(false, form))));
+        }
+        let key = (zero, DerivedContextForm::Key);
+        assert!(!read(
+            &operation_in(key, inserted, [0; 4], LIST_TYPES).bytes
+        ));
+        let later = (one, DerivedContextForm::Urn);
+        let later = operation_in(later, inserted, [0; 4], LIST_TYPES).bytes;
+        let typed = respelled(&later, &element(false, DerivedContextForm::Urn), &own);
+        assert!(super::parse_operation(&later, RECORD, one).is_some());
+        assert_eq!(super::parse_operation(&typed, RECORD, one), None);
     }
 }
 
@@ -1581,12 +1659,12 @@ fn an_older_external_derive_reports_each_assumption_that_reads_it() {
     for (layout, form) in old_layouts() {
         let (version, zeros) = match layout.version {
             ExternalDeriveVersion::Zero => {
-                (0, "no zero bytes before the asset GUID and no result run")
+                (0, "references that store the type of their target, no zero bytes before the asset GUID, and no result run")
             }
             ExternalDeriveVersion::One => {
-                (1, "four zero bytes before the asset GUID and no result run")
+                (1, "references without the type of their target, four zero bytes before the asset GUID, and no result run")
             }
-            _ => (2, "eight zero bytes before the asset GUID and a result run"),
+            _ => (2, "references without the type of their target, eight zero bytes before the asset GUID, and a result run"),
         };
         let (base, slot) = if layout.slot == NameSlot::Absent {
             (
@@ -1642,6 +1720,24 @@ fn operation_row(version: u32) -> Row {
 fn operation_record() -> Vec<u8> {
     with_tag(&operation(Inserted::Body(490, (855, true)), [0; 4], LIST_TYPES).bytes)
 }
+
+/// The bytes after the header of a version `1` derive of two components whose
+/// source elements are cross-document references with a version URN, in a
+/// segment with version `4` of the operation base type.
+pub(crate) fn older_component_operation_body() -> Vec<u8> {
+    let layout = OperationLayout {
+        version: ExternalDeriveVersion::One,
+        slot: NameSlot::Zero,
+    };
+    let components = Inserted::Components(&[486, 488], (77, true));
+    let form = DerivedContextForm::Urn;
+    let bytes = operation_in((layout, form), components, [1, 0, 0, 0], LIST_TYPES).bytes;
+    [&bytes[indexed_design_record_header::LEN..], &[0; 40]].concat()
+}
+
+/// The version URN that the root element of `older_component_operation_body`
+/// stores.
+pub(crate) const OLDER_COMPONENT_URN: &str = URN;
 
 /// The bytes after the header of a derive of two components, with a component
 /// and a joint in its lists and a tail.

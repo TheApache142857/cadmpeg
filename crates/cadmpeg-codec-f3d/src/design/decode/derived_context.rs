@@ -19,7 +19,7 @@ use crate::design::decode::external_derive::{
     EXTERNAL_DERIVE_TYPE, KIND as OPERATION_KIND, SKETCH_TYPE,
 };
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
-use crate::design::decode::scopes::position::OPERATION_BASE_TYPE_GUID;
+use crate::design::decode::scopes::position::operation_base_version;
 use crate::layout::indexed_design_record_header;
 use crate::loss::F3dLossCode;
 use crate::metastream::RecordIndex;
@@ -77,6 +77,21 @@ enum NameSlot {
     Reference,
 }
 
+/// The slot of versions `0` to `2` by the version of the operation base type,
+/// and what the loss says of it.
+const SLOTS: [(u32, NameSlot, &str); 2] = [
+    (
+        3,
+        NameSlot::Absent,
+        "no byte after the document name and no Boolean byte before the entries",
+    ),
+    (
+        4,
+        NameSlot::Zero,
+        "a zero byte after the document name and a Boolean byte before the entries",
+    ),
+];
+
 /// The layout of an `ExternalDerived` record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct OperationLayout {
@@ -88,13 +103,27 @@ impl OperationLayout {
     /// `None` for a version pair without a reader here.
     fn new(version: ExternalDeriveVersion, operation_base: Option<u32>) -> Option<Self> {
         use ExternalDeriveVersion::{Four, One, Three, Two, Zero};
-        let slot = match (version, operation_base) {
-            (Zero | One | Two, Some(3)) => NameSlot::Absent,
-            (Zero | One | Two, Some(4)) => NameSlot::Zero,
-            (Three, _) => NameSlot::Reference,
-            (Zero | One | Two | Four, _) => return None,
+        let slot = match version {
+            Zero | One | Two => {
+                SLOTS
+                    .iter()
+                    .find(|(base, ..)| Some(*base) == operation_base)?
+                    .1
+            }
+            Three => NameSlot::Reference,
+            Four => return None,
         };
         Some(Self { version, slot })
+    }
+
+    /// Whether each reference stores the type of its target after the index.
+    /// `None` where the layout admits both forms.
+    fn typed(self) -> Option<bool> {
+        match self.version {
+            ExternalDeriveVersion::Zero => Some(true),
+            ExternalDeriveVersion::One | ExternalDeriveVersion::Two => Some(false),
+            ExternalDeriveVersion::Three | ExternalDeriveVersion::Four => None,
+        }
     }
 
     /// The assumptions that the reading of a record with source elements of the
@@ -102,35 +131,28 @@ impl OperationLayout {
     fn assumed(self, form: DerivedContextForm) -> String {
         let (version, zeros) = match self.version {
             ExternalDeriveVersion::Zero => {
-                (0, "no zero bytes before the asset GUID and no result run")
+                (0, "references that store the type of their target, no zero bytes before the asset GUID, and no result run")
             }
             ExternalDeriveVersion::One => {
-                (1, "four zero bytes before the asset GUID and no result run")
+                (1, "references without the type of their target, four zero bytes before the asset GUID, and no result run")
             }
             ExternalDeriveVersion::Two => {
-                (2, "eight zero bytes before the asset GUID and a result run")
+                (2, "references without the type of their target, eight zero bytes before the asset GUID, and a result run")
             }
             ExternalDeriveVersion::Three | ExternalDeriveVersion::Four => {
                 return "version 3 of its type is read as the one that selects its layout, and the layout is assumed (DR-4548)".to_owned();
             }
         };
-        let (base, slot) = if self.slot == NameSlot::Absent {
-            (
-                3,
-                "no byte after the document name and no Boolean byte before the entries",
-            )
-        } else {
-            (
-                4,
-                "a zero byte after the document name and a Boolean byte before the entries",
-            )
-        };
+        let selected = SLOTS.iter().filter(|(_, slot, _)| *slot == self.slot);
+        let slot = selected
+            .map(|(base, _, slot)| format!("{slot} for version {base} of the operation base type"))
+            .collect::<String>();
         let elements = if form == DerivedContextForm::Urn {
             "cross-document references"
         } else {
             "elements with a source occurrence identity"
         };
-        format!("its layout is assumed, with {zeros} for version {version} of its type, {slot} for version {base} of the operation base type, and {elements} by the bytes of its root component element (DR-4764)")
+        format!("its layout is assumed, with {zeros} for version {version} of its type, {slot}, and {elements} by the bytes of its root component element (DR-4764)")
     }
 }
 
@@ -197,6 +219,9 @@ fn source(
 struct Fields<'a> {
     frame: &'a [u8],
     at: usize,
+    /// Whether each reference stores the type of its target after the index,
+    /// where the layout states it.
+    typed: Option<bool>,
 }
 
 impl Fields<'_> {
@@ -240,9 +265,14 @@ impl Fields<'_> {
         self.text().filter(|text| is_guid_hyphenated(text))
     }
 
+    fn states(&self, inline: bool) -> Option<()> {
+        self.typed.is_none_or(|typed| typed == inline).then_some(())
+    }
+
     /// The target of a local reference.
     fn reference(&mut self) -> Option<u32> {
-        let (target, _) = take_reference(self.frame, &mut self.at)?.into_local()?;
+        let (target, inline) = take_reference(self.frame, &mut self.at)?.into_local()?;
+        self.states(inline.is_some())?;
         u32::try_from(target).ok().filter(|target| *target != 0)
     }
 
@@ -284,6 +314,7 @@ impl Fields<'_> {
             let type_guid = element.document_type()?.to_owned();
             let Reference::CrossDocument {
                 target,
+                inline_type_guid,
                 segment,
                 asset_guid,
                 version,
@@ -292,6 +323,7 @@ impl Fields<'_> {
             else {
                 return None;
             };
+            self.states(inline_type_guid.is_some())?;
             let asset = asset_guid.to_string();
             let version_urn = version.map(|(_, urn)| urn.to_string());
             if target == 0 || !is_guid_hyphenated(&asset) || version_urn.as_deref() == Some("") {
@@ -307,6 +339,7 @@ impl Fields<'_> {
                 },
             )
         } else {
+            self.states(false)?;
             let ((record, key, type_guid), end) = external_element(self.frame, self.at)?;
             self.at = end;
             self.zeros(1)?;
@@ -355,6 +388,7 @@ fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Pa
     let mut fields = Fields {
         frame,
         at: indexed_design_record_header::LEN,
+        typed: None,
     };
     fields.zeros(10)?;
     fields.guid()?;
@@ -472,6 +506,7 @@ fn parse_operation(
     let mut fields = Fields {
         frame,
         at: after_header(frame, record_index)?,
+        typed: layout.typed(),
     };
     match layout.version {
         Zero | One => fields.zeros(1)?,
@@ -586,17 +621,21 @@ fn parse_operation(
     Some((parsed, form))
 }
 
-/// The one version that the rows of the type `type_guid` in `types` give.
-fn one_version(types: &[SegmentTypeData], type_guid: &str) -> Option<u32> {
+/// The form that the one version of the base type in `types` selects.
+fn base_form(types: &[SegmentTypeData]) -> Option<DerivedContextForm> {
     let mut versions = types
         .iter()
         .filter(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(type_guid)
+            row.type_guid
+                .as_str()
+                .eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
                 && row.module == DESIGN_MODULE_FUSION
         })
         .map(|row| row.version);
     let version = versions.next()?;
-    versions.all(|other| other == version).then_some(version)
+    versions
+        .all(|other| other == version)
+        .then(|| DerivedContextForm::new(version))?
 }
 
 /// The versions of a segment that select a layout beside that of the record
@@ -612,8 +651,8 @@ struct Bases {
 impl Bases {
     fn of(types: &[SegmentTypeData]) -> Self {
         Self {
-            context: one_version(types, EXTERNAL_DERIVE_TYPE).and_then(DerivedContextForm::new),
-            operation: one_version(types, OPERATION_BASE_TYPE_GUID),
+            context: base_form(types),
+            operation: operation_base_version(types),
         }
     }
 }
