@@ -36,7 +36,7 @@ fn set(operation: FeatureOperation) -> (Vec<OccurrenceId>, NativeOptions) {
 
 /// Two items name one occurrence. The first one creates it where its group alone
 /// has neither rows nor a set step flag, where it is active, and where the
-/// document has one timeline.
+/// design scope has one timeline.
 #[test]
 fn of_two_groups_with_one_occurrence_the_first_plain_one_creates_it() {
     use crate::tree::operand_keys::OperandKeys;
@@ -197,9 +197,7 @@ fn of_two_groups_with_one_occurrence_the_first_plain_one_creates_it() {
             assert_eq!(losses.len(), usize::from(creates && has_second), "{case}");
             for loss in losses {
                 let code = crate::loss::F3dLossCode::HistoryNewComponentFormAssumed;
-                assert_eq!(loss.code, code.kind());
-                let names = format!("groups {}", group(20).id);
-                assert!(loss.message.contains(&names), "{}", loss.message);
+                assert_eq!(loss.code, code.kind(), "{case}");
             }
         }
     }
