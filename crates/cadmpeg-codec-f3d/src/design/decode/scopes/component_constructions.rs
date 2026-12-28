@@ -158,7 +158,7 @@ fn read_insert_prologue(
     at += 1;
     let matrix = crate::xref::insert_carrier::placement(bytes, &mut at)?.matrix();
     let end = fixed_utf16_ascii_eq(bytes, at, NULL_COMPONENT_INSERT_GUID)?;
-    (bytes.get(end..)? == [0; ZEROS_BEFORE_TABLE]).then(|| InsertPrologue {
+    (bytes.get(end..)? == [0; ZEROS_BEFORE_TABLE]).then_some(InsertPrologue {
         occurrence_identity,
         matrix,
     })
