@@ -122,7 +122,8 @@ const PATCH_DECLINED: &str =
 ///
 /// An input without a retained document is constructed. A retained document
 /// is patched, except where a record that the patch does not write is edited
-/// and the construction holds the complete document (§3.4, Paths items 2 to 4).
+/// and the construction holds the complete document, apart from an external
+/// document that no occurrence places (§3.4, Paths items 2 to 4).
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

@@ -1298,22 +1298,66 @@ fn a_loss_names_a_frozen_feature_that_links_to_an_external_document() {
         context: Some(context),
         ..Picked::new(origin)
     };
-    let mut entities = ir.design.sketch_entities.iter_mut();
-    let entity = entities.find(|entity| entity.sketch == sketch).unwrap();
-    entity.definition = EntityDefinition::Defined {
+    let selection = || Selection::one(Anchor::Input, pick.clone());
+    let option = || {
+        let name = cadmpeg_ir::codec_name!("test:context");
+        (name, NativeOption::Selection(selection()))
+    };
+
+    let mut in_sketch = ir.clone();
+    let mut sketches = in_sketch.design.sketches.iter_mut();
+    let record = sketches.find(|record| record.id == sketch).unwrap();
+    record.native_options.extend([option()]);
+
+    let mut in_constraint = ir.clone();
+    let mut constraints = in_constraint.design.sketch_constraints.iter_mut();
+    let record = constraints.find(|record| record.sketch == sketch).unwrap();
+    record.native_options.extend([option()]);
+
+    let mut in_entity = ir;
+    let mut entities = in_entity.design.sketch_entities.iter_mut();
+    let record = entities.find(|record| record.sketch == sketch).unwrap();
+    record.definition = EntityDefinition::Defined {
         form: Box::new(EntityForm::Derived(Box::new(Derivation::new(
             DerivationMode::Project,
-            Selection::one(Anchor::Input, pick),
+            Selection::one(Anchor::Input, pick.clone()),
         )))),
         solved: Some(design::line([0.0, 0.0], [10.0, 0.0])),
     };
+
+    let profile = design::feature_id("Sketch");
+    for ir in [in_sketch, in_constraint, in_entity] {
+        let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+        assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+        assert_eq!(
+            omitted_entities(plan.report()),
+            [source.as_str(), profile.as_str(), pad.as_str()]
+        );
+    }
+}
+
+/// A live pocket does not take a sketch before the stored geometry that works
+/// in another component.
+#[test]
+fn a_live_feature_does_not_use_a_stored_sketch_of_another_component() {
+    let mut ir = pocket_in_a_stored_pad();
+    let members = design::members(&mut ir);
+    let at = |members: &[Member], key: &str| {
+        let member = Member::Feature(design::feature_id(key));
+        members.iter().position(|other| *other == member).unwrap()
+    };
+    let (pad, sketch) = (at(members, "Pad"), at(members, "Sketch001"));
+    members.swap(pad, sketch);
+    let source: ProductDefinitionId = "synthetic:test:product#source".try_into().unwrap();
+    ir.model.product_definitions.push(ProductDefinition::new(
+        source.clone(),
+        Storage::External(ExternalDocument::default()),
+    ));
     let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
     assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
-    let profile = design::feature_id("Sketch");
-    assert_eq!(
-        omitted_entities(plan.report()),
-        [source.as_str(), profile.as_str(), pad.as_str()]
-    );
+
+    design::feature(&mut ir, "Sketch001").component = Some(source);
+    expect_bodies_without_history(&ir);
 }
 
 /// A second product that the document builds is not left out of the history.

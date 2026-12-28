@@ -3771,7 +3771,7 @@ The schema-4 target constructs a new document when the input has no retained FCS
 archive graph, when a geometry-depth decode holds bodies, or when an input of a schema-4
 document has an edit after its decode that the retained-document path does not write
 and construction holds the complete input: its design history or, without one, each of its
-bodies. Construction uses the
+bodies. An external document that no occurrence places can be absent. Construction uses the
 parametric path when the input carries design history that the path admits, and topology
 synthesis otherwise.
 
@@ -3783,9 +3783,10 @@ non-literal parameter references. Admission requires one ordered scope and the o
 product definition that it builds, with no occurrences, assemblies, configurations, suppression,
 rollback, unstated history, or unproduced bodies. Each other product definition must be an
 external document without bodies and without instance bodies. The file omits it, which does not
-stop construction: `fcstd/writer.record-omitted` names it, and each feature with a link to it
-that stored geometry replaces. Admission also requires XY-plane sketches with one simple closed loop of lines or circles and consistent construction geometry; and one-sided, positive, blind, profile-normal
-solid `NewBody` pads or single-resolved-target `Cut` pockets. Where one feature is outside
+stop construction: `fcstd/writer.record-omitted` names it, and each feature before the stored
+geometry that has a link to it. Admission also requires XY-plane sketches with one simple closed loop of lines or circles and consistent construction geometry; and one-sided, positive, blind, profile-normal
+solid `NewBody` pads or single-resolved-target `Cut` pockets. A pad or a pocket does not take a
+sketch that a placement, an assembly or another component puts elsewhere. Where one feature is outside
 these admission limits, the writer takes the first usable state that the document stores at
 or after that feature, provided that the state is one solid body whose face boundaries close in the parameters of their surfaces and that
 the features behind it are within the limits. A `Part::Feature` named `StoredGeometry` holds

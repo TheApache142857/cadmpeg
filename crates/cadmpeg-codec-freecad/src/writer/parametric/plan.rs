@@ -117,9 +117,23 @@ fn scope(ir: &CadIr) -> Result<(&DesignScope, &ProductDefinition), CodecError> {
     Ok((scope, definition))
 }
 
+/// Whether the component of `feature`, its placement or an assembly puts it
+/// elsewhere than in the frame of the product that `scope` builds.
+fn is_placed_elsewhere(feature: &Feature, scope: &DesignScope) -> bool {
+    let mut beside = feature.beside_operation(&feature.definition);
+    let component = feature.component.as_ref();
+    component.is_some_and(|component| component != &scope.definition)
+        || beside.any(|beside| {
+            matches!(
+                beside,
+                BesideOperation::Placement | BesideOperation::Assembly
+            )
+        })
+}
+
 /// The losses of the external documents beside the product `built`, and of the
-/// links to them in the `frozen` features, which stored geometry replaces. The
-/// records of the sketch of such a feature are in `sketches`.
+/// links to them in the `frozen` features, which stand before the stored
+/// geometry. `sketches` holds the sketches of these features that the file omits.
 fn omit_documents(
     ir: &CadIr,
     built: &ProductDefinition,
@@ -158,7 +172,7 @@ fn omit_documents(
         }
         if is_linked {
             losses.push(
-                code.note("FCStd export writes stored geometry in place of a feature and omits its link to an external document.")
+                code.note("FCStd export omits the link of a feature before the stored geometry to an external document.")
                     .with_entity(feature.id.as_str()),
             );
         }
@@ -384,17 +398,12 @@ fn lower_each<'a>(
         if !matches!(feature.suppressed, None | Some(Dimension::Literal(false))) {
             return Err(refuse("suppressed or conditional feature"));
         }
-        if feature
-            .component
-            .as_ref()
-            .is_some_and(|c| c != &scope.definition)
+        if is_placed_elsewhere(feature, scope)
             || feature
                 .beside_operation(&feature.definition)
                 .any(|beside| match beside {
-                    BesideOperation::Unstated
-                    | BesideOperation::Placement
-                    | BesideOperation::DrivenBy
-                    | BesideOperation::Assembly => true,
+                    BesideOperation::Unstated | BesideOperation::DrivenBy => true,
+                    BesideOperation::Placement | BesideOperation::Assembly => false,
                     BesideOperation::FuzzyTolerance(tolerance) => {
                         *tolerance != FuzzyTolerance::KernelDefault
                     }
@@ -455,6 +464,11 @@ fn lower_each<'a>(
                 let Some((owner, sketch_feature)) = available.remove(profile) else {
                     return Err(refuse("missing, shared or out-of-order profile sketch"));
                 };
+                if is_placed_elsewhere(sketch_feature, scope) {
+                    return Err(refuse(
+                        "profile sketch with a placement or an assembly context",
+                    ));
+                }
                 let (source, members) = sketches
                     .remove(profile)
                     .ok_or_else(|| refuse("missing profile sketch"))?;
@@ -587,10 +601,6 @@ fn lower_each<'a>(
         scope.definition.as_str(),
         "source scope roots and current state records replaced by PartDesign bodies",
     );
-    frozen.retain(|feature| match &feature.definition.operation {
-        FeatureOperation::Sketch(id) => replaced.contains_key(id),
-        _ => true,
-    });
     omit_documents(ir, definition, &frozen, &replaced, losses)?;
     for container in &design.containers {
         dropped(
