@@ -31,16 +31,27 @@ use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignSc
 use cadmpeg_ir::design::construction::{kinds, Construction, PostStep};
 use cadmpeg_ir::design::ops::assembly::PlacementBase;
 
-/// The one group of `groups`, or the one of them without rows and without a set
-/// step flag.
-fn sole_creator<'a>(groups: &[&'a DesignNewComponent]) -> Option<&'a DesignNewComponent> {
-    if let [group] = groups {
-        return Some(group);
+/// A new-component group that names an occurrence, and the place of its item.
+struct Naming<'a> {
+    group: &'a DesignNewComponent,
+    position: usize,
+    /// The item is not suppressed and stands before the rollback position.
+    is_active: bool,
+}
+
+/// The group whose item creates the occurrence that `namings` name. That is the
+/// only group. Of several, it is the first one, if its item is active and it
+/// alone has neither rows nor a set step flag.
+fn creator<'a>(namings: &[Naming<'a>]) -> Option<&'a DesignNewComponent> {
+    if let [only] = namings {
+        return Some(only.group);
     }
-    let mut plain = groups
-        .iter()
-        .filter(|group| group.rows.is_empty() && !group.no_result && !group.rolled_back);
-    plain.next().filter(|_| plain.next().is_none()).copied()
+    let is_plain = |group: &DesignNewComponent| {
+        group.rows.is_empty() && !group.no_result && !group.rolled_back
+    };
+    let first = namings.iter().min_by_key(|naming| naming.position)?;
+    let plain = namings.iter().filter(|naming| is_plain(naming.group));
+    (first.is_active && is_plain(first.group) && plain.count() == 1).then_some(first.group)
 }
 
 pub(super) fn creations(
@@ -86,18 +97,24 @@ pub(super) fn creations(
         .iter()
         .map(|scope| (scope.id.as_str(), scope))
         .collect::<HashMap<_, _>>();
-    let listed = containers
-        .iter()
-        .filter_map(|container| match container {
-            Container::Ordered { members, .. } => Some(members),
-            Container::Unordered { .. } | Container::Unstated { .. } => None,
-        })
-        .flatten()
-        .filter_map(|member| match member {
-            Member::Feature(id) => Some(id),
+    let members = containers.iter().flat_map(|container| {
+        let members = match container {
+            Container::Ordered { members, .. } => members.as_slice(),
+            Container::Unordered { .. } | Container::Unstated { .. } => &[],
+        };
+        let built = container.built().map_or(members.len(), <[Member]>::len);
+        members
+            .iter()
+            .enumerate()
+            .map(move |(at, member)| (member, at < built))
+    });
+    let listed = members
+        .enumerate()
+        .filter_map(|(position, (member, is_built))| match member {
+            Member::Feature(id) => Some((id, (position, is_built))),
             Member::Container(_) => None,
         })
-        .collect::<HashSet<_>>();
+        .collect::<HashMap<_, _>>();
     let mut existing = HashSet::new();
     for feature in features.iter() {
         let Some(scope) = feature
@@ -112,11 +129,11 @@ pub(super) fn creations(
         }
     }
     let mut candidates = HashMap::new();
-    let mut placed = HashMap::<OccurrenceId, Vec<&DesignNewComponent>>::new();
+    let mut placed = HashMap::<OccurrenceId, Vec<Naming<'_>>>::new();
     for feature in features.iter() {
-        if !listed.contains(&feature.id) {
+        let Some(&(position, is_built)) = listed.get(&feature.id) else {
             continue;
-        }
+        };
         let Some((stream, record)) = items.get(&feature.id) else {
             continue;
         };
@@ -143,7 +160,15 @@ pub(super) fn creations(
         {
             continue;
         }
-        placed.entry(occurrence.id.clone()).or_default().push(group);
+        let is_suppressed = !matches!(feature.suppressed, None | Some(Dimension::Literal(false)));
+        placed
+            .entry(occurrence.id.clone())
+            .or_default()
+            .push(Naming {
+                group,
+                position,
+                is_active: is_built && !is_suppressed,
+            });
         candidates.insert(
             feature.id.clone(),
             (stream.as_str(), group, carrier, occurrence.id.clone()),
@@ -151,7 +176,7 @@ pub(super) fn creations(
     }
     let creators = placed
         .iter()
-        .filter_map(|(occurrence, groups)| Some((occurrence, sole_creator(groups)?)))
+        .filter_map(|(occurrence, namings)| Some((occurrence, creator(namings)?)))
         .collect::<HashMap<_, _>>();
     candidates.retain(|_, (_, group, _, occurrence)| {
         creators
@@ -164,12 +189,12 @@ pub(super) fn creations(
         };
         let others = placed[occurrence]
             .iter()
-            .filter(|group| group.id != creator.id)
-            .map(|group| group.id.as_str())
+            .map(|naming| naming.group.id.as_str())
+            .filter(|group| *group != creator.id)
             .collect::<Vec<_>>();
         if !others.is_empty() {
             losses.push(F3dLossCode::HistoryNewComponentFormAssumed.note(format!(
-                "new-component groups {} name the occurrence that group {} names also; they store rows or a set step flag, and the item of the group without them is taken to create the occurrence (DR-4065C).",
+                "new-component groups {} name the occurrence that group {} names also; they store rows or a set step flag, and the earlier item of the group without them is taken to create the occurrence (DR-4065C).",
                 others.join(", "),
                 creator.id
             )));

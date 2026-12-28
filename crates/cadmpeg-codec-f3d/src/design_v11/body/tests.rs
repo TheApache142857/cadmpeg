@@ -392,6 +392,7 @@ impl Document {
             &self.records,
             &places,
             &spanned,
+            &mut Vec::new(),
         );
         joined.extend(
             transfers
