@@ -1177,6 +1177,10 @@ pub(super) fn validate_parameter_scopes(
                     && alignment_scalars_link
             }
         };
+        let insert_matrix_at =
+            cadmpeg_f3d_native::records::feature::assembly_features::component_insert_matrix_offset(
+                scope,
+            );
         let component_insert_link = match scope.component_insert_construction() {
             None => scope.component_insert_placement().is_none_or(|placement| {
                 let relation = scope.reference_members().values().next().copied();
@@ -1189,130 +1193,24 @@ pub(super) fn validate_parameter_scopes(
                                     .is_some_and(|header| header.byte_offset < scope.byte_offset())
                         })
                     })
-                    && match (
-                        scope.canonical_name_frame_length(),
-                        placement.matrix.as_ref(),
-                    ) {
-                        (Some(256 | 257 | 261 | 267 | 271 | 272 | 275 | 276), None) => true,
-                        (Some(385), Some(matrix)) => {
-                            scope.byte_offset().checked_add(u64_from_index(
-                                crate::layout::component_insert_scope_283_262_385::TRANSFORM,
-                            )) == Some(matrix.offset)
-                        }
-                        (Some(389 | 399), Some(matrix)) => scope
-                            .byte_offset()
-                            .checked_add(u64_from_index(
-                            crate::layout::component_insert_matrix_scope_414_264_prefix::TRANSFORM,
-                        )) == Some(matrix.offset),
-                        (Some(frame @ (400 | 404)), Some(matrix)) => scope
-                            .byte_offset()
-                            .checked_add(
-                            u64_from_index(
-                                crate::layout::component_insert_matrix_scope_400_prefix::TRANSFORM,
-                            ) + frame
-                                - 400,
-                        ) == Some(matrix.offset),
-                        _ => false,
-                    }
+                    && placement
+                        .matrix
+                        .as_ref()
+                        .is_none_or(|matrix| insert_matrix_at == Some(matrix.offset))
             }),
             Some(construction) => {
                 let relation =
                     records_by_index.get(&(native_stream, construction.relation_record_index));
-                let frame_matches_transform = match (
-                    scope.canonical_name_frame_length().unwrap_or_default(),
-                    scope.paired_class_tag.as_str(),
-                    construction.placement.as_ref(),
-                ) {
-                    (271 | 272 | 275 | 276, _, None) => true,
-                    (261, "263", None) if scope.class_tag.as_str() == "296" => true,
-                    (261, "261", None) if scope.class_tag.as_str() == "410" => true,
-                    (261, "258", None) if scope.class_tag.as_str() == "426" => true,
-                    (261, "266", None) if scope.class_tag.as_str() == "434" => true,
-                    (257 | 261 | 267, "264", None) if scope.class_tag.as_str() == "414" => true,
-                    (257, "262", None) if scope.class_tag.as_str() == "283" => true,
-                    (261, _, None)
-                        if cadmpeg_f3d_native::records::feature::assembly_features::legacy_identity_insert_class(
-                            scope.class_tag.as_str(),
-                        ) =>
-                    {
-                        true
-                    }
-                    (385, "262", Some(matrix)) if scope.class_tag.as_str() == "283" => {
-                        scope
-                            .byte_offset()
-                            .checked_add(46)
-                            .is_some_and(|expected_offset| matrix.scope.offset == expected_offset)
-                            && matrix.carrier_offset.is_none()
-                    }
-                    (frame_length @ (400 | 404), _, Some(matrix)) => {
-                        scope
-                            .byte_offset()
-                            .checked_add(if frame_length == 400 { 50 } else { 54 })
-                            .is_some_and(|expected_offset| matrix.scope.offset == expected_offset)
-                            && (matrix
-                                .carrier_offset
-                                .is_some_and(|offset| offset < construction.neutron_role_offset)
-                                || construction.carrier_moved())
-                    }
-                    (393, _, Some(matrix)) => {
-                        scope.byte_offset().checked_add(54).is_some_and(|expected_offset| {
-                            matrix.scope.offset == expected_offset
-                        }) && matrix
-                            .carrier_offset
-                            .is_some_and(|offset| offset < construction.neutron_role_offset)
-                    }
-                    (399, _, Some(matrix))
-                        if matrix
-                            .carrier_offset
-                            .is_some_and(|offset| offset < construction.neutron_role_offset) =>
-                    {
-                        scope.byte_offset().checked_add(50).is_some_and(|expected_offset| {
-                            matrix.scope.offset == expected_offset
-                        })
-                    }
-                    (
-                        cadmpeg_f3d_native::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
-                        _,
-                        Some(matrix),
-                    ) if matrix.carrier_offset.is_none() => {
-                        scope.byte_offset().checked_add(u64_from_index(
-                            crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
-                        )) == Some(matrix.scope.offset)
-                    }
-                    (frame_length, paired, Some(matrix)) => {
-                        let scope_delta = match (frame_length, paired) {
-                            (399, _) => Some(50),
-                            (381, _) => Some(49),
-                            (395, _) => Some(46),
-                            (389, "264") if scope.class_tag.as_str() == "414" => Some(50),
-                            (
-                                cadmpeg_f3d_native::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
-                                _,
-                            ) => Some(u64_from_index(
-                                crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
-                            )),
-                            _ => None,
-                        };
-                        scope_delta.is_some_and(|delta| {
-                            scope
-                                .byte_offset()
-                                .checked_add(delta)
-                                .is_some_and(|expected_offset| {
-                                    matrix.scope.offset == expected_offset
-                                })
-                        }) && matrix
-                            .carrier_offset
-                            .is_some_and(|offset| construction.neutron_role_offset < offset)
-                    }
-                    _ => false,
-                };
+                let role_at = construction.neutron_role_offset;
+                let role_leads_matrix = scope.canonical_name_frame_length()
+                    == Some(cadmpeg_f3d_native::records::feature::assembly_features::UNFLAGGED_INSERT_FRAME_LENGTH);
                 let frame_matches_transform =
-                    match cadmpeg_f3d_native::records::feature::assembly_features::component_insert_tail_form(
-                        scope,
-                    ) {
-                        Some(form) => form.admits(scope, construction),
-                        None => frame_matches_transform,
-                    };
+                    construction.placement.as_ref().is_none_or(|matrix| {
+                        insert_matrix_at == Some(matrix.scope.offset)
+                            && matrix
+                                .carrier_offset
+                                .is_none_or(|offset| (role_at < offset) == role_leads_matrix)
+                    });
                 let role_valid = valid_component_insert_role(&construction.neutron_role);
                 scope
                     .reference_members()

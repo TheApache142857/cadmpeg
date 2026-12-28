@@ -45,11 +45,7 @@ pub(super) fn registered(
 pub(crate) fn operation_base_version<'a>(
     rows: impl IntoIterator<Item = &'a cadmpeg_f3d_native::records::entity_header::SegmentTypeData>,
 ) -> Option<u32> {
-    let mut rows = rows
-        .into_iter()
-        .filter(|row| row.is_type(OPERATION_BASE_TYPE_GUID));
-    let version = rows.next()?.version;
-    rows.next().is_none().then_some(version)
+    crate::design::decode::meta::sole_type_version(rows, OPERATION_BASE_TYPE_GUID)
 }
 
 pub(super) fn admits_locator_version(position: DesignPositionVersion, locator: u32) -> bool {

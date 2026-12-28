@@ -5,7 +5,7 @@ use super::super::{
     component_insert_reference, occurrence_transforms_with_precedence, OccurrencePlacement,
 };
 use crate::test_support::component_insert_frames::{
-    compact_carrier, fixture, tail_form, typed_fixture, ROLE, SHIFTED_MATRIX, TRANSFORM,
+    fixture, insert_carrier, read, Form, TargetForm, CARRIER, MATRIX_FORM, ROLE, TRANSFORM,
 };
 use crate::test_support::native_fixture::f3d_native;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -19,24 +19,20 @@ fn nudged() -> [[f64; 4]; 4] {
 #[test]
 fn an_insertion_joins_the_reference_whose_matrix_differs_in_its_last_bit() {
     for matrix in [TRANSFORM, nudged()] {
-        let carrier = compact_carrier(2, matrix);
-        let carrier_length = carrier.len();
-        let (untyped, untyped_scope, _) = fixture(&carrier, 57, SHIFTED_MATRIX);
-        let (typed, typed_scope) = typed_fixture(true, true, Some(matrix), 30);
-        let typed_carrier_length =
-            crate::test_support::repeated_target_placement::repeated_target_occurrence_record(
-                ROLE,
-                10,
-                6,
-                Some(matrix),
-            )
-            .len();
-        for (bytes, scope, carrier_length) in [
-            (untyped, untyped_scope, carrier_length),
-            (typed, typed_scope, typed_carrier_length),
+        for (target, form) in [
+            (TargetForm::Occurrence, MATRIX_FORM),
+            (
+                TargetForm::Document,
+                Form {
+                    typed: true,
+                    ..MATRIX_FORM
+                },
+            ),
         ] {
-            let (construction, _) = tail_form(&bytes, &scope).expect("tail form");
-            let document = super::document_with_placement(ROLE, bytes[..carrier_length].to_vec());
+            let carrier = insert_carrier(CARRIER, 6, target, ROLE, Some(matrix));
+            let (bytes, scope, _) = fixture(&carrier, form);
+            let construction = read(&bytes, &scope, (None, None)).0.construction.unwrap();
+            let document = super::document_with_placement(ROLE, carrier);
             let decoded = crate::F3dCodec
                 .decode(
                     &mut std::io::Cursor::new(document),

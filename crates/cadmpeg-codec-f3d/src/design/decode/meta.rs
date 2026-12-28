@@ -1120,6 +1120,16 @@ pub(crate) fn scope_record_version(
     row.is_type(guid).then_some(row.version)
 }
 
+/// The version of the one row of `rows` that registers the type `guid`.
+pub(crate) fn sole_type_version<'a>(
+    rows: impl IntoIterator<Item = &'a SegmentTypeData>,
+    guid: &str,
+) -> Option<u32> {
+    let mut rows = rows.into_iter().filter(|row| row.is_type(guid));
+    let version = rows.next()?.version;
+    rows.next().is_none().then_some(version)
+}
+
 struct CachedStreamTypes {
     ptr: usize,
     len: usize,

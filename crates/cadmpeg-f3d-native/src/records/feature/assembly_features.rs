@@ -19,202 +19,22 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 pub const OCCURRENCE_PLACEMENT_TYPE_GUID: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 pub const DERIVED_INSTANCE_RELATION_TYPE_GUID: &str = "2D6E13A1-BBEF-4FB3-9277-00D99F634136";
-pub fn legacy_identity_insert_class(class_tag: &str) -> bool {
-    !matches!(class_tag, "296" | "410" | "414" | "426" | "434")
-}
+/// Length of the `Component Insert` frame whose matrix has no identity flag.
+pub const UNFLAGGED_INSERT_FRAME_LENGTH: u64 = 381;
+pub const UNFLAGGED_INSERT_TRANSFORM: usize = 49;
 
-pub const TYPED_COMPONENT_INSERT_FRAME_LENGTH: u64 = 584;
-
-const TYPED_INSERT_SCOPE_TAIL: u64 = 196;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InsertPrologueHead {
-    TenZero,
-    Marked,
-    MarkedShifted,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InsertPrologueForm {
-    pub head: InsertPrologueHead,
-    pub typed: bool,
-    pub matrix: bool,
-}
-
-impl InsertPrologueForm {
-    const fn new(head: InsertPrologueHead, typed: bool, matrix: bool) -> Self {
-        Self {
-            head,
-            typed,
-            matrix,
-        }
+/// Where a `Component Insert` scope stores its matrix: before the null GUID
+/// and the three zero bytes that end its prologue.
+pub fn component_insert_matrix_offset(scope: &super::scope::DesignParameterScope) -> Option<u64> {
+    use crate::layout::component_insert_scope_283_262_385 as frame;
+    if scope.canonical_name_frame_length() == Some(UNFLAGGED_INSERT_FRAME_LENGTH) {
+        return scope
+            .byte_offset()
+            .checked_add(u64_from_index(UNFLAGGED_INSERT_TRANSFORM));
     }
-
-    pub fn length(self) -> u64 {
-        use crate::layout::component_insert_identity_scope_272_prefix as fourteen_byte_head_identity;
-        use crate::layout::component_insert_identity_scope_276_prefix as shifted_identity;
-        use crate::layout::component_insert_identity_scope_shifted_prefix as ten_zero_identity;
-        use crate::layout::component_insert_matrix_scope_400_prefix as fourteen_byte_head_matrix;
-        use crate::layout::component_insert_matrix_scope_404_prefix as shifted_matrix;
-        use crate::layout::component_insert_scope_283_262_385 as ten_zero_matrix;
-        use InsertPrologueHead::{Marked, MarkedShifted, TenZero};
-        let plain = match (self.head, self.matrix) {
-            (TenZero, false) => ten_zero_identity::LEN,
-            (TenZero, true) => ten_zero_matrix::ZERO_AFTER_NULL_GUID,
-            (Marked, false) => fourteen_byte_head_identity::LEN,
-            (Marked, true) => fourteen_byte_head_matrix::LEN,
-            (MarkedShifted, false) => shifted_identity::LEN,
-            (MarkedShifted, true) => shifted_matrix::LEN,
-        };
-        let typed_extra = TYPED_LOCAL_REFERENCE_LEN - PLAIN_LOCAL_REFERENCE_LEN;
-        u64_from_index(if self.typed {
-            plain + typed_extra
-        } else {
-            plain
-        })
-    }
-}
-
-pub const MARKED_HEAD_SHIFT: usize =
-    crate::layout::component_insert_identity_scope_compact::OCCURRENCE_IDENTITY
-        - crate::layout::component_insert_identity_scope_shifted_prefix::OCCURRENCE_IDENTITY;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InsertTailForm {
-    pub frame_length: u64,
-    pub tail: u64,
-    pub prologue: InsertPrologueForm,
-    pub read_as: u64,
-    pub transform: Option<usize>,
-}
-
-impl InsertTailForm {
-    pub fn admits(
-        &self,
-        scope: &super::scope::DesignParameterScope,
-        construction: &DesignComponentInsertConstruction,
-    ) -> bool {
-        let role = construction.neutron_role_offset;
-        match (self.transform, construction.placement.as_ref()) {
-            (None, None) => true,
-            (Some(transform), Some(matrix)) => {
-                scope.byte_offset().checked_add(u64_from_index(transform))
-                    == Some(matrix.scope.offset)
-                    && match self.read_as {
-                        393 | 404 => matrix.carrier_offset.is_some_and(|offset| offset < role),
-                        395 => matrix.carrier_offset.is_some_and(|offset| role < offset),
-                        TYPED_COMPONENT_INSERT_FRAME_LENGTH => {
-                            matrix.carrier_offset.is_none_or(|offset| role < offset)
-                        }
-                        _ => false,
-                    }
-            }
-            _ => false,
-        }
-    }
-}
-
-pub const INSERT_TAIL_FORMS: [InsertTailForm; 7] = {
-    use crate::layout::component_insert_matrix_scope_404_prefix as shifted_matrix;
-    use crate::layout::component_insert_scope_283_262_385 as ten_zero_matrix;
-    use crate::layout::component_insert_typed_matrix_scope_584_prefix as typed_matrix;
-    use InsertPrologueHead::{Marked, MarkedShifted, TenZero};
-    const fn form(
-        frame_length: u64,
-        tail: u64,
-        prologue: InsertPrologueForm,
-        read_as: u64,
-        transform: Option<usize>,
-    ) -> InsertTailForm {
-        InsertTailForm {
-            frame_length,
-            tail,
-            prologue,
-            read_as,
-            transform,
-        }
-    }
-    [
-        form(
-            403,
-            87,
-            InsertPrologueForm::new(MarkedShifted, false, true),
-            393,
-            Some(shifted_matrix::TRANSFORM),
-        ),
-        form(
-            394,
-            78,
-            InsertPrologueForm::new(MarkedShifted, false, true),
-            404,
-            Some(shifted_matrix::TRANSFORM),
-        ),
-        form(
-            384,
-            76,
-            InsertPrologueForm::new(TenZero, false, true),
-            395,
-            Some(ten_zero_matrix::TRANSFORM),
-        ),
-        form(
-            266,
-            78,
-            InsertPrologueForm::new(MarkedShifted, false, false),
-            276,
-            None,
-        ),
-        form(
-            588,
-            TYPED_INSERT_SCOPE_TAIL,
-            InsertPrologueForm::new(Marked, true, true),
-            TYPED_COMPONENT_INSERT_FRAME_LENGTH,
-            Some(typed_matrix::TRANSFORM + MARKED_HEAD_SHIFT),
-        ),
-        form(
-            456,
-            TYPED_INSERT_SCOPE_TAIL,
-            InsertPrologueForm::new(TenZero, true, false),
-            TYPED_COMPONENT_INSERT_FRAME_LENGTH,
-            None,
-        ),
-        form(
-            460,
-            TYPED_INSERT_SCOPE_TAIL,
-            InsertPrologueForm::new(Marked, true, false),
-            TYPED_COMPONENT_INSERT_FRAME_LENGTH,
-            None,
-        ),
-    ]
-};
-
-pub fn component_insert_tail_form(
-    scope: &super::scope::DesignParameterScope,
-) -> Option<&'static InsertTailForm> {
-    if scope.label.is_some() || scope.reference_members().len() != 1 {
-        return None;
-    }
-    let frame_length = scope.canonical_name_frame_length()?;
-    let tail = scope
-        .paired_byte_offset()
-        .checked_sub(scope.feature_ordinal_offset())?;
-    let prologue_length = component_insert_prologue_length(scope)?;
-    INSERT_TAIL_FORMS.iter().find(|form| {
-        form.frame_length == frame_length
-            && form.tail == tail
-            && form.prologue.length() == prologue_length
-    })
-}
-
-/// The prologue length of a `Component Insert` scope: its reference table
-/// stands three zero bytes after the null GUID.
-fn component_insert_prologue_length(scope: &super::scope::DesignParameterScope) -> Option<u64> {
-    use crate::layout::component_insert_scope_283_262_385 as ten_zero_matrix;
     scope
         .reference_count_offset()
-        .checked_sub(scope.byte_offset())?
-        .checked_sub(u64_from_index(
-            ten_zero_matrix::REFERENCE_COUNT - ten_zero_matrix::ZERO_AFTER_NULL_GUID,
-        ))
+        .checked_sub(u64_from_index(frame::REFERENCE_COUNT - frame::TRANSFORM))
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

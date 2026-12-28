@@ -31,8 +31,8 @@ use super::coil::exact_coil_placement;
 use super::coil::exact_scope_coil_transform;
 use super::combine::{exact_combine_operation, ListForm};
 use super::component_constructions::bind_component_pattern_occurrences;
-use super::component_constructions::component_insert_construction;
 use super::component_constructions::exact_copy_paste_component_operation;
+use super::component_constructions::{component_insert, InsertVersions};
 use super::copy_paste_bodies::exact_copy_paste_bodies_operation;
 use super::derived_instance;
 use super::direct_face::exact_direct_face_operation;
@@ -256,6 +256,7 @@ struct StreamScopeContext<'a> {
     stream_types: &'a crate::design::decode::meta::StreamTypes<'a>,
     class_types: &'a HashMap<u32, &'a cadmpeg_f3d_native::records::entity_header::SegmentType>,
     operation_base: Option<u32>,
+    occurrence_base: Option<u32>,
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,
     chamfer_versions: ChamferVersions,
     body_owners: &'a HashMap<u32, Vec<TimelineBodyOwner>>,
@@ -441,6 +442,10 @@ fn read_streams(
             class_types: &class_types,
             operation_base: super::position::operation_base_version(
                 class_types.values().map(|row| &***row),
+            ),
+            occurrence_base: crate::design::decode::meta::sole_type_version(
+                class_types.values().map(|row| &***row),
+                OCCURRENCE_BASE_TYPE_GUID,
             ),
             axis_classes: &axis_classes,
             chamfer_versions: ChamferVersions::from_rows(&class_types),
@@ -1501,25 +1506,25 @@ fn decode_header_chunk(
             *carriers = Some(legacy);
         }
         {
-            let construction = component_insert_construction(bytes, records, &scope, losses)?;
-            let unresolved_placement = construction
-                .is_none()
-                .then(|| {
-                    super::component_constructions::unresolved_component_insert_placement(
-                        bytes, &scope,
-                    )
-                })
-                .flatten()
-                .map(|mut placement| {
-                    placement.carrier_record_index =
-                        super::component_constructions::unresolved_component_insert_carrier(
-                            bytes, records, &scope,
-                        );
-                    placement
-                });
+            let reading = component_insert(
+                bytes,
+                records,
+                &scope,
+                InsertVersions {
+                    scope: stream_types
+                        .get(u64::from(scope.record_index))
+                        .filter(|(guid, _)| {
+                            super::parameter_scope::family::from_type_guid(guid)
+                                == Some(scope::DesignFeatureKind::ComponentInsert)
+                        })
+                        .map(|(_, version)| version),
+                    occurrence_base: stream_ctx.occurrence_base,
+                },
+                losses,
+            );
             if let scope::DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
-                slot.construction = construction;
-                slot.unresolved_placement = unresolved_placement;
+                slot.construction = reading.construction;
+                slot.unresolved_placement = reading.placement;
             }
         }
         {

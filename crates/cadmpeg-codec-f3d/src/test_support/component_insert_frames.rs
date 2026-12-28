@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic `Component Insert` carriers, relations and scope frames, and the
-//! decoder readings that the component-construction unit tests and the
-//! Component Insert integration tests share.
+//! reading of one.
 
 use cadmpeg_core::decode::u64_from_index;
 
 use super::{indexed_header, occurrence_reference, typed_local_reference};
+use crate::design::decode::scopes::component_constructions::{
+    component_insert, ComponentInsertReading, InsertVersions,
+};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 pub(crate) const ROLE: &str = "b2231f72-46dc-40fa-b8e8-10cd208d7df8";
@@ -17,46 +19,90 @@ pub(crate) const TRANSFORM: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-pub(crate) fn legacy_target(bytes: &mut Vec<u8>) {
-    bytes.extend(occurrence_reference(
-        159,
-        0x0102_0304_0506_0708,
-        "E03784ED-5E19-4E14-B9F2-3B07017018CD",
-    ));
-    bytes.push(0);
+pub(crate) const MOVED: [[f64; 4]; 4] = [
+    [0.0, -1.0, 0.0, 4.0],
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 2.5],
+    [0.0, 0.0, 0.0, 1.0],
+];
+pub(crate) const CARRIER: u32 = 10;
+pub(crate) const RELATION: u32 = 20;
+pub(crate) const SCOPE: u32 = 30;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum TargetForm {
+    Occurrence,
+    Document,
 }
 
-fn compact_placement(ordinal: u32, matrix: Option<[[f64; 4]; 4]>) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"298", 10);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.push(1);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    legacy_target(&mut bytes);
-    bytes.extend_from_slice(&11_u32.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&ordinal.to_le_bytes());
-    for guid in [
-        "11111111-2222-3333-4444-555555555555",
-        "66666666-7777-8888-9999-aaaaaaaaaaaa",
-    ] {
-        bytes.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(guid).unwrap());
+impl TargetForm {
+    fn bytes(self) -> Vec<u8> {
+        const COMPONENT: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
+        match self {
+            Self::Occurrence => {
+                let mut bytes = occurrence_reference(159, 0x0102_0304_0506_0708, COMPONENT);
+                bytes.push(0);
+                bytes
+            }
+            Self::Document => super::typed_cross_document_reference(159, COMPONENT, ROLE),
+        }
     }
-    bytes.push(0);
-    legacy_target(&mut bytes);
+}
+
+fn push_placement(bytes: &mut Vec<u8>, matrix: Option<[[f64; 4]; 4]>) {
     bytes.push(u8::from(matrix.is_none()));
     for value in matrix.into_iter().flatten().flatten() {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
+}
+
+/// The occurrence placement `record` with the members of version `base` of its
+/// base type (f3d.md, Component Insert).
+pub(crate) fn insert_carrier(
+    record: u32,
+    base: u32,
+    target: TargetForm,
+    role: &str,
+    matrix: Option<[[f64; 4]; 4]>,
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"298", record);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.push(1);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend(target.bytes());
+    bytes.extend_from_slice(&11_u32.to_le_bytes());
+    bytes.push(0);
+    if base == 11 {
+        bytes.extend_from_slice(&[1, 0]);
+    }
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    if base == 11 {
+        push_placement(&mut bytes, Some(TRANSFORM));
+    }
+    for guid in [CARRIER_GUID, OCCURRENCE_KEY] {
+        bytes.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(guid).unwrap());
+    }
+    if base == 11 {
+        bytes.push(1);
+        bytes.extend_from_slice(&17_u64.to_le_bytes());
+        bytes.extend_from_slice(&[0, 1]);
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+    }
+    if base != 5 {
+        bytes.push(0);
+    }
+    bytes.extend(target.bytes());
+    push_placement(&mut bytes, matrix);
     bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(ROLE).unwrap());
-    bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(role).unwrap());
+    bytes.push(0);
+    bytes.extend(super::local_reference(4));
     bytes
 }
 
-pub(crate) fn compact_carrier(ordinal: u32, matrix: [[f64; 4]; 4]) -> Vec<u8> {
-    compact_placement(ordinal, Some(matrix))
-}
+pub(crate) const CARRIER_GUID: &str = "11111111-2222-3333-4444-555555555555";
+pub(crate) const OCCURRENCE_KEY: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
 
 pub(crate) const COMPONENT_INSERT_TYPE_GUID: &str = "428B5C6E-8F2C-42D7-83B7-2C09BD91F83E";
 pub(crate) const COMPANION_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
@@ -80,95 +126,82 @@ pub(crate) fn typed_relation(carrier_type: &str, scope_type: &str, scope: u32) -
 
 pub(crate) const IDENTITY: u64 = 0x1122_3344_5566_7788;
 
-#[derive(Clone, Copy)]
-pub(crate) enum Head {
-    TenZero,
-    MarkedShifted,
-}
-
-#[derive(Clone, Copy)]
+/// A `Component Insert` scope and the relation that it names.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Form {
-    pub(crate) head: Head,
-    pub(crate) matrix: bool,
+    /// The zero word before the occurrence identity, from type version 2 on.
+    pub(crate) leading_word: bool,
+    /// A property block that is present and empty.
+    pub(crate) marked: bool,
+    /// References with inline type GUIDs.
+    pub(crate) typed: bool,
+    pub(crate) matrix: Option<[[f64; 4]; 4]>,
     pub(crate) tail: usize,
-    pub(crate) class_tag: [u8; 3],
 }
 
-pub(crate) fn shifted_matrix_carrier() -> Vec<u8> {
+pub(crate) const MATRIX_FORM: Form = Form {
+    leading_word: true,
+    marked: true,
+    typed: false,
+    matrix: Some(TRANSFORM),
+    tail: 88,
+};
+
+fn plain_relation(member_byte: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"298", 10);
-    for value in TRANSFORM.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(ROLE).unwrap());
-    bytes.extend_from_slice(&[0, 1, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    bytes
-}
-
-pub(crate) fn generic_carrier() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"298", 10);
-    bytes.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(ROLE).unwrap());
-    bytes.extend_from_slice(&[0, 0]);
-    for value in TRANSFORM.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes
-}
-
-pub(crate) fn fixture(
-    carrier: &[u8],
-    relation_length: usize,
-    form: Form,
-) -> (Vec<u8>, DesignParameterScope, usize) {
-    let mut bytes = carrier.to_vec();
-    let relation_at = bytes.len();
-    indexed_header(&mut bytes, *b"304", 20);
+    indexed_header(&mut bytes, *b"304", RELATION);
     bytes.extend_from_slice(&[0; 10]);
-    let (middle_prefix, scope_marker): (&[u8], usize) = if relation_length == 58 {
-        (&[0, 0, 0, 0, 0, 0, 1, 0, 0], 47)
+    bytes.extend(super::local_reference(u64::from(CARRIER)));
+    bytes.extend_from_slice(if member_byte { &[1, 0, 0] } else { &[0, 0] });
+    bytes.extend(super::local_reference(11));
+    bytes.push(0);
+    bytes.extend(super::local_reference(u64::from(SCOPE)));
+    bytes
+}
+
+/// `carrier`, a relation, a scope of `form`, and the offset of the relation.
+pub(crate) fn fixture(carrier: &[u8], form: Form) -> (Vec<u8>, DesignParameterScope, u64) {
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
+        DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
+    };
+    let mut bytes = carrier.to_vec();
+    let relation_at = u64_from_index(bytes.len());
+    if form.typed {
+        bytes.extend(typed_relation(
+            OCCURRENCE_PLACEMENT_TYPE_GUID,
+            COMPONENT_INSERT_TYPE_GUID,
+            SCOPE,
+        ));
     } else {
-        (&[0; 8], 46)
-    };
-    bytes.push(1);
-    bytes.extend_from_slice(&10_u32.to_le_bytes());
-    bytes.extend_from_slice(middle_prefix);
-    bytes.push(1);
-    bytes.extend_from_slice(&11_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 7]);
-    assert_eq!(bytes.len(), relation_at + scope_marker);
-    bytes.push(1);
-    bytes.extend_from_slice(&30_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    assert_eq!(bytes.len(), relation_at + relation_length);
-    indexed_header(&mut bytes, *b"260", 20);
-    let mut prologue = Vec::new();
-    let head: &[u8] = match form.head {
-        Head::TenZero => &[0; 10],
-        Head::MarkedShifted => &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
-    };
-    prologue.extend_from_slice(head);
+        bytes.extend(plain_relation(form.leading_word));
+        indexed_header(&mut bytes, *b"260", RELATION);
+    }
+    let mut reference = Vec::new();
+    if form.typed {
+        typed_reference(
+            &mut reference,
+            RELATION,
+            DERIVED_INSTANCE_RELATION_TYPE_GUID,
+        );
+    } else {
+        reference.extend(super::local_reference(u64::from(RELATION)));
+    }
+    let mut prologue = vec![0; 9];
+    prologue.push(u8::from(form.marked));
+    if form.marked {
+        prologue.extend_from_slice(&[0; 4]);
+    }
+    if form.leading_word {
+        prologue.extend_from_slice(&[0; 4]);
+    }
     prologue.extend_from_slice(&IDENTITY.to_le_bytes());
     prologue.extend_from_slice(&[0; 4]);
+    prologue.extend_from_slice(&reference);
     prologue.push(1);
-    prologue.extend_from_slice(&20_u32.to_le_bytes());
-    prologue.extend_from_slice(&[0; 6]);
-    if form.matrix {
-        prologue.extend_from_slice(&[1, 0]);
-        for value in TRANSFORM.into_iter().flatten() {
-            prologue.extend_from_slice(&value.to_le_bytes());
-        }
-    } else {
-        prologue.extend_from_slice(&[1, 1]);
-    }
+    push_placement(&mut prologue, form.matrix);
     prologue.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(NULL_GUID).unwrap());
-    let mut reference = Vec::new();
-    reference.push(1);
-    reference.extend_from_slice(&20_u32.to_le_bytes());
-    reference.extend_from_slice(&[0; 6]);
-    let (scope, scope_at) =
-        push_scope(&mut bytes, form.class_tag, &prologue, &reference, form.tail);
-    (bytes, scope, scope_at)
+    let (scope, _) = push_scope(&mut bytes, *b"388", &prologue, &reference, form.tail);
+    (bytes, scope, relation_at)
 }
 
 pub(crate) fn push_scope(
@@ -254,88 +287,25 @@ pub(crate) fn push_scope_with(
     (scope, scope_at)
 }
 
-pub(crate) fn tail_form(
+/// The reading of `scope` with the type versions `(scope, occurrence base)`,
+/// and whether it charges the assumed frame form.
+pub(crate) fn read(
     bytes: &[u8],
     scope: &DesignParameterScope,
-) -> Option<(
-    cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentInsertConstruction,
-    &'static cadmpeg_f3d_native::records::feature::assembly_features::InsertTailForm,
-)> {
-    crate::design::decode::scopes::component_constructions::tail_form_component_insert_construction(
+    versions: (Option<u32>, Option<u32>),
+) -> (ComponentInsertReading, bool) {
+    let mut losses = Vec::new();
+    let reading = component_insert(
         bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(bytes),
         scope,
-    )
-    .unwrap()
-}
-
-pub(crate) fn exact(
-    bytes: &[u8],
-    scope: &DesignParameterScope,
-) -> Option<
-    cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentInsertConstruction,
-> {
-    crate::design::decode::scopes::component_constructions::exact_component_insert_construction(
-        bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-        scope,
-    )
-    .unwrap()
-}
-
-pub(crate) const LP_ROLE_LENGTH: usize = 4 + 2 * ROLE.len();
-
-pub(crate) fn compact_carrier_matrix_at(carrier: &[u8]) -> usize {
-    carrier.len() - 12 - LP_ROLE_LENGTH - 4 - 128
-}
-
-pub(crate) const SHIFTED_MATRIX: Form = Form {
-    head: Head::MarkedShifted,
-    matrix: true,
-    tail: 87,
-    class_tag: *b"388",
-};
-
-pub(crate) fn typed_fixture(
-    marked: bool,
-    matrix: bool,
-    carrier_matrix: Option<[[f64; 4]; 4]>,
-    relation_scope: u32,
-) -> (Vec<u8>, DesignParameterScope) {
-    use cadmpeg_f3d_native::records::feature::assembly_features::{
-        DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
-    };
-    let mut bytes =
-        crate::test_support::repeated_target_placement::repeated_target_occurrence_record(
-            ROLE,
-            10,
-            6,
-            carrier_matrix,
-        );
-    bytes.extend(typed_relation(
-        OCCURRENCE_PLACEMENT_TYPE_GUID,
-        COMPONENT_INSERT_TYPE_GUID,
-        relation_scope,
-    ));
-    let mut prologue = if marked {
-        vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]
-    } else {
-        vec![0; 10]
-    };
-    prologue.extend_from_slice(&IDENTITY.to_le_bytes());
-    prologue.extend_from_slice(&[0; 4]);
-    typed_reference(&mut prologue, 20, DERIVED_INSTANCE_RELATION_TYPE_GUID);
-    if matrix {
-        prologue.extend_from_slice(&[1, 0]);
-        for value in TRANSFORM.into_iter().flatten() {
-            prologue.extend_from_slice(&value.to_le_bytes());
-        }
-    } else {
-        prologue.extend_from_slice(&[1, 1]);
-    }
-    prologue.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(NULL_GUID).unwrap());
-    let mut reference = Vec::new();
-    typed_reference(&mut reference, 20, DERIVED_INSTANCE_RELATION_TYPE_GUID);
-    let (scope, _) = push_scope(&mut bytes, *b"289", &prologue, &reference, 196);
-    (bytes, scope)
+        InsertVersions {
+            scope: versions.0,
+            occurrence_base: versions.1,
+        },
+        &mut losses,
+    );
+    let code = crate::loss::F3dLossCode::FeatureComponentInsertFrameFormAssumed.kind();
+    assert!(losses.iter().all(|loss| loss.code == code) && losses.len() < 2);
+    (reading, !losses.is_empty())
 }

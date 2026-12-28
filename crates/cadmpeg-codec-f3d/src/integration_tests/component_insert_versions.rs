@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `Component Insert` scopes and the occurrence placements that they name, by
+//! the type versions that select their members, and the native validator's
+//! check of each reading.
+
+use cadmpeg_core::decode::u64_from_index;
+
+use crate::test_support::component_insert_frames::{
+    fixture, insert_carrier, push_scope, read, Form, TargetForm, CARRIER, IDENTITY, MATRIX_FORM,
+    MOVED, OCCURRENCE_KEY, RELATION, ROLE, SCOPE, TRANSFORM,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+
+/// The type versions of the scope and of the occurrence base, the spelling of
+/// the source reference, and the inline types of local references.
+const GENERATIONS: [(u32, u32, TargetForm, bool); 5] = [
+    (1, 5, TargetForm::Document, false),
+    (1, 6, TargetForm::Document, true),
+    (1, 6, TargetForm::Occurrence, false),
+    (2, 6, TargetForm::Occurrence, false),
+    (3, 11, TargetForm::Occurrence, false),
+];
+
+fn form(scope_version: u32, typed: bool, marked: bool, matrix: Option<[[f64; 4]; 4]>) -> Form {
+    Form {
+        leading_word: scope_version != 1,
+        marked,
+        typed,
+        matrix,
+        tail: if typed { 196 } else { 87 },
+    }
+}
+
+fn paired_frame_rejected(
+    mut scope: DesignParameterScope,
+    construction: cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentInsertConstruction,
+    relation_at: u64,
+) -> bool {
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::ComponentInsert(
+        slot,
+    ) = scope.payload_mut()
+    {
+        slot.construction = Some(construction);
+    }
+    let stream = "f3d:Design/BulkStream.dat";
+    let scope_id = scope.id.clone();
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    {
+        let mut native = crate::test_support::native_fixture::f3d_native_mut(&mut ir);
+        native.design_record_headers.extend([
+            DesignRecordHeader {
+                id: format!("{stream}:design-record-header#20"),
+                record_index: 20,
+                class_tag: "304".to_owned().try_into().unwrap(),
+                byte_offset: relation_at,
+            },
+            DesignRecordHeader {
+                id: format!("{stream}:design-record-header#30"),
+                record_index: 30,
+                class_tag: scope.class_tag.clone(),
+                byte_offset: scope.byte_offset(),
+            },
+        ]);
+        native.design_parameter_scopes.push(scope);
+    }
+    let findings = crate::test_support::with_decode_context(|ctx| {
+        crate::validate::validate_native(ctx, &ir).unwrap()
+    });
+    findings.iter().any(|finding| {
+        finding.entity.as_deref() == Some(scope_id.as_str())
+            && finding.message == "Fusion Design parameter scope has an invalid paired frame"
+    })
+}
+
+#[test]
+fn the_type_versions_select_the_members_of_an_insert() {
+    for (scope_version, base, target, typed) in GENERATIONS {
+        for (marked, matrix) in [
+            (false, None),
+            (true, None),
+            (false, Some(TRANSFORM)),
+            (true, Some(TRANSFORM)),
+        ] {
+            let carrier = insert_carrier(CARRIER, base, target, ROLE, matrix);
+            let (bytes, scope, relation_at) =
+                fixture(&carrier, form(scope_version, typed, marked, matrix));
+            let versions = (Some(scope_version), Some(base));
+            let (reading, assumed) = read(&bytes, &scope, versions);
+            let construction = reading.construction.expect("the insert reads");
+            assert!(reading.placement.is_none());
+            assert_eq!(assumed, versions != (Some(3), Some(11)), "{versions:?}");
+            assert_eq!(construction.relation_record_index, RELATION);
+            assert_eq!(construction.carrier_record_index, CARRIER);
+            assert_eq!(construction.occurrence_identity, Some(IDENTITY));
+            assert_eq!(construction.neutron_role, ROLE);
+            assert_eq!(
+                construction.occurrence_key.as_ref().unwrap().value.as_str(),
+                OCCURRENCE_KEY
+            );
+            let at_end = |tail: usize| u64_from_index(carrier.len() - tail);
+            let role_at = 2 * ROLE.len() + 12;
+            assert_eq!(construction.neutron_role_offset, at_end(role_at));
+            assert_eq!(
+                construction.carrier_transform_offset(),
+                matrix.map(|_| at_end(role_at + 4 + 4 + 128))
+            );
+            assert_eq!(
+                construction.transform_offset(),
+                matrix.map(|_| scope.reference_count_offset() - 3 - 76 - 128)
+            );
+            assert_eq!(
+                construction.transform().rows(),
+                matrix.unwrap_or(crate::xref::IDENTITY_ROWS)
+            );
+
+            let (unversioned, assumed) = read(&bytes, &scope, (None, None));
+            assert_eq!(unversioned.construction.as_ref(), Some(&construction));
+            assert!(assumed);
+            assert!(!paired_frame_rejected(scope, construction, relation_at));
+        }
+    }
+}
+
+#[test]
+fn an_insert_does_not_read_with_the_members_of_another_version() {
+    for (scope_version, base, target, typed) in GENERATIONS {
+        let carrier = insert_carrier(CARRIER, base, target, ROLE, Some(TRANSFORM));
+        let (bytes, scope, _) =
+            fixture(&carrier, form(scope_version, typed, true, Some(TRANSFORM)));
+        for other in [5, 6, 11].into_iter().filter(|other| *other != base) {
+            let (reading, _) = read(&bytes, &scope, (Some(scope_version), Some(other)));
+            assert!(reading.construction.is_none(), "base {base} as {other}");
+            assert_eq!(
+                reading.placement.unwrap().carrier_record_index,
+                Some(CARRIER)
+            );
+        }
+        let other = if scope_version == 1 { 2 } else { 1 };
+        let (reading, assumed) = read(&bytes, &scope, (Some(other), Some(base)));
+        assert!(reading.construction.is_none() && reading.placement.is_none());
+        assert!(!assumed);
+    }
+}
+
+#[test]
+fn a_moved_occurrence_keeps_the_insertion_frame_of_its_scope() {
+    for (scope_version, base, target, typed) in GENERATIONS {
+        for current in [Some(MOVED), None] {
+            let carrier = insert_carrier(CARRIER, base, target, ROLE, current);
+            let (bytes, scope, relation_at) =
+                fixture(&carrier, form(scope_version, typed, true, Some(TRANSFORM)));
+            let versions = (Some(scope_version), Some(base));
+            let construction = read(&bytes, &scope, versions).0.construction.unwrap();
+            assert_eq!(construction.transform().rows(), TRANSFORM);
+            assert_eq!(construction.carrier_transform_offset(), None);
+            assert!(construction.carrier_moved());
+            assert!(!paired_frame_rejected(scope, construction, relation_at));
+        }
+        let carrier = insert_carrier(CARRIER, base, target, ROLE, Some(MOVED));
+        let (bytes, scope, _) = fixture(&carrier, form(scope_version, typed, true, None));
+        let (reading, _) = read(&bytes, &scope, (Some(scope_version), Some(base)));
+        assert!(reading.construction.is_none());
+        let placement = reading.placement.unwrap();
+        assert_eq!(placement.occurrence_identity, IDENTITY);
+        assert_eq!(placement.carrier_record_index, Some(CARRIER));
+        assert!(placement.matrix.is_none());
+    }
+}
+
+#[test]
+fn the_validator_refuses_a_matrix_that_the_frame_does_not_store() {
+    for (scope_version, base, target, typed) in GENERATIONS {
+        let carrier = insert_carrier(CARRIER, base, target, ROLE, Some(TRANSFORM));
+        let (bytes, scope, relation_at) =
+            fixture(&carrier, form(scope_version, typed, true, Some(TRANSFORM)));
+        let construction = read(&bytes, &scope, (None, None)).0.construction.unwrap();
+        let mut elsewhere = construction.clone();
+        elsewhere.placement.as_mut().unwrap().scope.offset += 1;
+        assert!(paired_frame_rejected(scope.clone(), elsewhere, relation_at));
+        let mut after_role = construction;
+        let role_at = after_role.neutron_role_offset;
+        after_role.placement.as_mut().unwrap().carrier_offset = Some(role_at + 1);
+        assert!(paired_frame_rejected(scope, after_role, relation_at));
+    }
+}
+
+#[test]
+fn each_member_of_the_prologue_and_of_the_occurrence_placement_is_checked() {
+    for (scope_version, base, target, typed) in GENERATIONS {
+        let carrier = insert_carrier(CARRIER, base, target, ROLE, Some(TRANSFORM));
+        let (bytes, scope, _) =
+            fixture(&carrier, form(scope_version, typed, true, Some(TRANSFORM)));
+        let versions = (Some(scope_version), Some(base));
+        let table = usize::try_from(scope.reference_count_offset()).unwrap();
+        let reads = |at: usize, value: u8| {
+            let mut changed = bytes.clone();
+            changed[at] = value;
+            let reading = read(&changed, &scope, versions).0;
+            (reading.construction.is_some(), reading.placement.is_some())
+        };
+        for (at, value) in [
+            (table - 1, 1),
+            (table - 3 - 72, b'1'),
+            (table - 3 - 76 - 128 - 2, 0),
+            (usize::try_from(scope.byte_offset()).unwrap() + 11, 1),
+        ] {
+            assert_eq!(reads(at, value), (false, false), "scope byte {at}");
+        }
+        let role_at = carrier.len() - 12 - 2 * ROLE.len();
+        for (at, value) in [
+            (role_at - 8, 1),
+            (carrier.len() - 12, 1),
+            (carrier.len() - 10, 0),
+            (24 + 1, 1),
+        ] {
+            assert_eq!(reads(at, value), (false, true), "placement byte {at}");
+        }
+    }
+}
+
+#[test]
+fn a_component_insert_names_one_relation_with_its_own_paired_header() {
+    let carrier = insert_carrier(CARRIER, 11, TargetForm::Occurrence, ROLE, Some(TRANSFORM));
+    let versions = (Some(3), Some(11));
+    let (bytes, scope, _) = fixture(&carrier, MATRIX_FORM);
+    assert!(read(&bytes, &scope, versions).0.construction.is_some());
+    let scope_at = usize::try_from(scope.byte_offset()).unwrap();
+
+    let (repeated, repeated_scope, _) = fixture(&bytes[..scope_at], MATRIX_FORM);
+    let (reading, _) = read(&repeated, &repeated_scope, versions);
+    assert!(reading.construction.is_none());
+    assert_eq!(reading.placement.unwrap().carrier_record_index, None);
+
+    let mut other_pair = bytes;
+    other_pair[scope_at - 4..scope_at].copy_from_slice(&99_u32.to_le_bytes());
+    assert!(read(&other_pair, &scope, versions).0.construction.is_none());
+}
+
+#[test]
+fn a_carrier_matrix_one_unit_in_the_last_place_away_states_the_scope_placement() {
+    let mut nudged = TRANSFORM;
+    nudged[0][3] = nudged[0][3].next_up();
+    for (scope_version, base, target, typed) in GENERATIONS {
+        let carrier = insert_carrier(CARRIER, base, target, ROLE, Some(nudged));
+        let (bytes, scope, _) =
+            fixture(&carrier, form(scope_version, typed, true, Some(TRANSFORM)));
+        let construction = read(&bytes, &scope, (None, None)).0.construction.unwrap();
+        assert!(construction.carrier_transform_offset().is_some());
+    }
+}
+
+#[test]
+fn a_frame_without_an_identity_flag_reads_its_matrix_at_offset_49() {
+    let mut carrier = Vec::new();
+    crate::test_support::indexed_header(&mut carrier, *b"298", CARRIER);
+    let role_at = carrier.len() + 4;
+    carrier.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(ROLE).unwrap());
+    carrier.extend_from_slice(&[0, 0]);
+    let carrier_matrix_at = carrier.len();
+    let matrix = TRANSFORM.into_iter().flatten().flat_map(f64::to_le_bytes);
+    carrier.extend(matrix.clone());
+    let (mut bytes, reference_scope, relation_at) =
+        fixture(&carrier, form(1, false, true, Some(TRANSFORM)));
+    bytes.truncate(usize::try_from(reference_scope.byte_offset()).unwrap());
+
+    let mut prologue = vec![0; 14];
+    prologue[9] = 1;
+    prologue.extend_from_slice(&IDENTITY.to_le_bytes());
+    prologue.extend_from_slice(&[0; 4]);
+    let reference = crate::test_support::local_reference(u64::from(RELATION));
+    prologue.extend_from_slice(&reference);
+    prologue.push(1);
+    prologue.extend(matrix);
+    let tail = 381 - (11 + prologue.len() + 3 + 4 + reference.len() + 8 + 32);
+    let (scope, scope_at) = push_scope(&mut bytes, *b"388", &prologue, &reference, tail);
+    assert_eq!(scope.record_index, SCOPE);
+    assert_eq!(scope.canonical_name_frame_length(), Some(381));
+    let construction = read(&bytes, &scope, (None, None)).0.construction.unwrap();
+    assert_eq!(
+        construction.transform_offset(),
+        Some(u64_from_index(scope_at + 49))
+    );
+    assert_eq!(construction.neutron_role_offset, u64_from_index(role_at));
+    assert_eq!(
+        construction.carrier_transform_offset(),
+        Some(u64_from_index(carrier_matrix_at))
+    );
+    assert!(!paired_frame_rejected(scope, construction, relation_at));
+}
