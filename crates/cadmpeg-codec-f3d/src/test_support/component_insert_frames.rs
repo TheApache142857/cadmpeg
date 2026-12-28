@@ -56,7 +56,8 @@ fn push_placement(bytes: &mut Vec<u8>, matrix: Option<[[f64; 4]; 4]>) {
     }
 }
 
-/// The members of version 11 without the placement at the insertion.
+/// The members of version 11 without the placement at the insertion, with the
+/// zero control word of an attributed legacy placement (f3d.md §1.4).
 pub(crate) const ATTRIBUTED: u32 = 0;
 
 /// The occurrence placement `record` with the members of version `base` of its
@@ -76,8 +77,10 @@ pub(crate) fn insert_carrier(
     bytes.extend(target.bytes());
     bytes.extend_from_slice(&11_u32.to_le_bytes());
     bytes.push(0);
-    if matches!(base, 11 | ATTRIBUTED) {
-        bytes.extend_from_slice(&[1, 0]);
+    match base {
+        11 => bytes.extend_from_slice(&[1, 0]),
+        ATTRIBUTED => bytes.extend_from_slice(&[0, 0]),
+        _ => {}
     }
     bytes.extend_from_slice(&2_u32.to_le_bytes());
     if base == 11 {
