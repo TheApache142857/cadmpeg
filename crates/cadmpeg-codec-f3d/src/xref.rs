@@ -1404,7 +1404,7 @@ fn repeated_target_occurrence_placement(
             occurrence_guid: Some(details.occurrence_guid),
             owner: Some(details.owner),
             link_names: details.link_names,
-            transform: details.transform.map(|(_, matrix)| matrix),
+            transform: details.transform,
         }),
     )
 }
@@ -1414,9 +1414,7 @@ struct RepeatedTargetPlacementDetails {
     carrier_record_index: u64,
     owner: XrefLocalOwner,
     link_names: Vec<String>,
-    role: String,
-    role_offset: usize,
-    transform: Option<(usize, [[f64; 4]; 4])>,
+    transform: Option<[[f64; 4]; 4]>,
 }
 
 pub(crate) fn placement_source_matches(reference: &XrefReference) -> Result<bool, CodecError> {
@@ -1434,7 +1432,7 @@ pub(crate) fn placement_source_matches(reference: &XrefReference) -> Result<bool
                 }),
         );
     }
-    if let Some((role, _, transform)) = legacy_occurrence_placement_details(&source.frame_bytes) {
+    if let Some((role, _, transform)) = legacy_occurrence_placement(&source.frame_bytes) {
         return Ok(source.occurrence_guid.is_none()
             && source.owner.is_none()
             && role.eq_str(reference.neutron_role.as_str())
@@ -1546,7 +1544,7 @@ pub(crate) fn legacy_placement_path_assumptions(body: &[u8]) -> Vec<F3dLossCode>
 /// grammar also closes is the typed placement (DR-1077).
 fn legacy_external_placement_details(body: &[u8]) -> Option<LegacyExternalPlacementDetails<'_>> {
     legacy_attributed_placement_details(body).or_else(|| {
-        (legacy_occurrence_placement_details(body).is_none() || compact_legacy_placement(body))
+        (legacy_occurrence_placement(body).is_none() || compact_legacy_placement(body))
             .then(|| compact_legacy_placement_details(body))
             .flatten()
     })
@@ -1979,7 +1977,6 @@ fn repeated_target_occurrence_placement_details(
     } else if path_target.is_none() {
         return Ok(None);
     }
-    let repeated_start = at;
     let repeated = xref_some!(take_owned_reference(body, &mut at));
     if path_target
         .as_ref()
@@ -1997,7 +1994,6 @@ fn repeated_target_occurrence_placement_details(
         return Ok(None);
     }
     let role = xref_some!(repeated.link_name()).to_owned();
-    let role_offset = xref_some!(reference_role_offset(body, repeated_start));
     let transform = match *xref_some!(body.get(at)) {
         1 => {
             at += 1;
@@ -2005,10 +2001,9 @@ fn repeated_target_occurrence_placement_details(
         }
         0 => {
             at += 1;
-            let offset = at;
             let matrix = xref_some!(decode_matrix::<XrefPlacementTransform>(body, at));
             at = xref_some!(at.checked_add(128));
-            Some((offset, matrix))
+            Some(matrix)
         }
         _ => return Ok(None),
     };
@@ -2034,8 +2029,6 @@ fn repeated_target_occurrence_placement_details(
             owner: XrefLocalOwner { target, type_guid },
             link_names,
             transform,
-            role,
-            role_offset,
         }),
     )
 }
@@ -2080,25 +2073,6 @@ fn same_external_target(
         _ => false,
     }
 }
-
-fn reference_role_offset(body: &[u8], start: usize) -> Option<usize> {
-    let mut at = start.checked_add(9)?;
-    if View::u32_le_at(body, at) == Some(36) {
-        at = lp_ascii_strict(body, at, 36..=36)?.1;
-    }
-    at = at.checked_add(5)?;
-    at = lp_utf16_bounded_view(body, at, 0..=64, Utf16Controls::Allow)?
-        .1
-        .checked_add(1)?;
-    if let Some((guid, end)) = lp_ascii_strict(body, at, 36..=36) {
-        if cadmpeg_core::text::is_guid_hyphenated(guid) {
-            at = end;
-        }
-    }
-    at.checked_add(4)
-}
-
-pub(crate) type InsertCarrierPlacement = (String, usize, Option<(usize, [[f64; 4]; 4])>);
 
 /// The role of a grouped identity carrier, and its offset. The class tag is
 /// the row of the record type in the table of its segment, so the members
@@ -2611,7 +2585,7 @@ pub(crate) fn legacy_placement_target(body: &[u8]) -> Option<(u64, u64)> {
         let target = take_legacy_occurrence_reference(body, &mut at)?;
         return Some((target.entity, target.source_occurrence_identity));
     }
-    legacy_occurrence_placement_details(body)?;
+    legacy_occurrence_placement(body)?;
     let (_, target) = legacy_occurrence_prefix(body)?;
     target
 }
@@ -3279,14 +3253,9 @@ pub(crate) fn local_current_pose_matches(
     })
 }
 
-fn legacy_occurrence_placement(body: &[u8]) -> Option<(Utf16View<'_>, Option<[[f64; 4]; 4]>)> {
-    legacy_occurrence_placement_details(body)
-        .map(|(link_name, _, transform)| (link_name, transform.map(|(_, matrix)| matrix)))
-}
-
 pub(crate) fn compact_legacy_placement(body: &[u8]) -> bool {
     use crate::layout::legacy_attributed_external_placement_prefix as compact;
-    legacy_occurrence_placement_details(body).is_some() && body.get(compact::LEN) == Some(&0)
+    legacy_occurrence_placement(body).is_some() && body.get(compact::LEN) == Some(&0)
 }
 
 fn prefixed_legacy_placement(body: &[u8]) -> bool {
@@ -3297,9 +3266,7 @@ pub(crate) fn stores_insertion_frame(body: &[u8]) -> bool {
     compact_legacy_placement(body) || prefixed_legacy_placement(body)
 }
 
-type LegacyPlacementDetails<'a> = (Utf16View<'a>, usize, Option<(usize, [[f64; 4]; 4])>);
-
-fn legacy_occurrence_placement_details(body: &[u8]) -> Option<LegacyPlacementDetails<'_>> {
+fn legacy_occurrence_placement(body: &[u8]) -> Option<(Utf16View<'_>, Option<[[f64; 4]; 4]>)> {
     let (mut at, target) = legacy_occurrence_prefix(body)?;
     target?;
     let identity_marker = *body.get(at)?;
@@ -3308,9 +3275,8 @@ fn legacy_occurrence_placement_details(body: &[u8]) -> Option<LegacyPlacementDet
         1 => None,
         0 => {
             let matrix = decode_matrix::<XrefPlacementTransform>(body, at)?;
-            let offset = at;
             at = at.checked_add(128)?;
-            Some((offset, matrix))
+            Some(matrix)
         }
         _ => return None,
     };
@@ -3318,7 +3284,6 @@ fn legacy_occurrence_placement_details(body: &[u8]) -> Option<LegacyPlacementDet
         return None;
     }
     at += 4;
-    let role_offset = at.checked_add(4)?;
     let (link_name, after_role) = lp_utf16_bounded_view(body, at, 36..=36, Utf16Controls::Allow)?;
     if !link_name.is_guid_relaxed() {
         return None;
@@ -3328,7 +3293,7 @@ fn legacy_occurrence_placement_details(body: &[u8]) -> Option<LegacyPlacementDet
         return None;
     }
     at += 12;
-    (at == body.len()).then_some((link_name, role_offset, transform))
+    (at == body.len()).then_some((link_name, transform))
 }
 
 fn legacy_occurrence_role(body: &[u8]) -> Option<Utf16View<'_>> {
