@@ -166,8 +166,11 @@ fn a_moved_occurrence_keeps_the_insertion_frame_and_the_current_matrix() {
                 current
             );
             assert!(construction.carrier_moved());
-            let wire = serde_json::to_value(&construction).unwrap();
-            assert_eq!(construction, serde_json::from_value(wire).unwrap());
+            let wire = cadmpeg_core::serde_erase::json::to_value(&construction).unwrap();
+            assert_eq!(
+                construction,
+                cadmpeg_core::serde_erase::json::from_value(wire).unwrap()
+            );
             if let Some(matrix) = construction.current {
                 let mut after_role = construction.clone();
                 after_role.current.as_mut().unwrap().offset = construction.neutron_role_offset + 1;
