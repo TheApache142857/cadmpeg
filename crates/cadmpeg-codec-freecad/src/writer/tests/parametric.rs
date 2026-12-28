@@ -19,7 +19,7 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::expr::{
     self, Expression, ExpressionDialect, ExpressionToken, Neutral, Node as ExprNode, UnaryOp,
 };
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{FeatureOperation, Link, StoredOrigin};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SpreadsheetId};
 use cadmpeg_ir::design::names::{CodecName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
@@ -29,22 +29,22 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, ExtrudeDraft};
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, Targets,
+    BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, NativeOptions, Targets,
 };
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, Tolerance,
 };
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{
-    Anchor, BoundaryUse, Fragment, PickTarget, Picks, PrincipalEntity, Selection, SketchRegion,
-    Unordered,
+    Anchor, BoundaryUse, DefinitionRef, Fragment, OccurrencePath, PickTarget, Picks,
+    PrincipalEntity, Selection, SketchRegion, Unordered,
 };
 use cadmpeg_ir::design::spreadsheet::{CellAddress, Spreadsheet, SpreadsheetCell};
 use cadmpeg_ir::design::units::{Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::Native;
-use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::products::{InstanceBodies, ProductDefinition, Storage};
 use cadmpeg_ir::report::export::{ExportReport, FeatureOperationKind, LoweringOutcome};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::ParameterInterval;
@@ -58,6 +58,7 @@ use zip::ZipArchive;
 
 use super::formulas::cell_content;
 use super::live::{freecad_cli_path, output_directory, run_script};
+use crate::loss::FreecadLossCode;
 use crate::test_support::with_service_context;
 use crate::FcstdCodec;
 
@@ -671,9 +672,7 @@ pub(super) fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr) {
     let plan = FcstdCodec
         .plan(EncodeInput::new(ir, None))
         .expect("the bodies are written without their history");
-    let expected_code = crate::loss::FreecadLossCode::WriterHistoryOmitted
-        .note("")
-        .code;
+    let expected_code = FreecadLossCode::WriterHistoryOmitted.note("").code;
     let lost: Vec<_> = plan
         .report()
         .losses
@@ -1254,11 +1253,49 @@ fn an_unplaced_external_document_does_not_change_the_written_history() {
             assert_eq!(xml_text(&encoded(&ir)), xml_text(&encoded(&base)));
             let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
             assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
-            let without = FcstdCodec.plan(EncodeInput::new(&base, None)).unwrap();
-            let omitted = |report| losses_of(report, "writer.record-omitted").len();
-            assert_eq!(omitted(plan.report()), omitted(without.report()) + 1);
+            assert_eq!(omitted_entities(plan.report()), [source.id.as_str()]);
         }
     }
+}
+
+/// The entities that the losses of omitted records name.
+fn omitted_entities(report: &ExportReport) -> Vec<&str> {
+    let code = FreecadLossCode::WriterRecordOmitted.kind();
+    let losses = report.losses.iter().filter(|loss| loss.code == code);
+    losses.filter_map(|loss| loss.entity.as_deref()).collect()
+}
+
+/// Where the stored state replaces a feature with a link to an external
+/// document, a loss names the document and another one names the feature.
+#[test]
+fn a_loss_names_a_frozen_feature_that_links_to_an_external_document() {
+    let mut ir = pocket_in_a_stored_pad();
+    let source: ProductDefinitionId = "synthetic:test:product#source".try_into().unwrap();
+    ir.model.product_definitions.push(ProductDefinition::new(
+        source.clone(),
+        Storage::External(ExternalDocument::default()),
+    ));
+    let pad = design::feature_id("Pad");
+    let bodies = ir.geometry.bodies.iter().map(|body| body.id.clone());
+    let operation = FeatureOperation::Stored {
+        bodies: Some(bodies.collect()),
+        tessellations: Vec::new(),
+        origin: StoredOrigin::Linked(Box::new(Link {
+            document: Some(DefinitionRef::new(source.clone())),
+            ..Link::new()
+        })),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    };
+    let mut features = ir.design.features.iter_mut();
+    let feature = features.find(|feature| feature.id == pad).unwrap();
+    feature.definition.operation = operation;
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    assert_eq!(
+        omitted_entities(plan.report()),
+        [source.as_str(), pad.as_str()]
+    );
 }
 
 /// A second product that the document builds is not left out of the history.
@@ -1272,6 +1309,15 @@ fn bodies_are_written_where_another_product_is_not_an_unplaced_document() {
         .product_definitions
         .push(ProductDefinition::new(id.clone(), Storage::Embedded));
     expect_bodies_without_history(&embedded);
+
+    let mut with_instance = base.clone();
+    let mut other =
+        ProductDefinition::new(id.clone(), Storage::External(ExternalDocument::default()));
+    other
+        .instance_bodies
+        .push(InstanceBodies::new(OccurrencePath(Vec::new())));
+    with_instance.model.product_definitions.push(other);
+    expect_bodies_without_history(&with_instance);
 
     let mut with_body = base;
     let mut other = ProductDefinition::new(id, Storage::External(ExternalDocument::default()));
@@ -1803,9 +1849,7 @@ fn a_parameter_keeps_its_formula_without_its_tolerance_and_display() {
     ];
     let base = authored_design(false);
     let content = cell_content(&encoded(&base), "p_1");
-    let code = crate::loss::FreecadLossCode::WriterRecordOmitted
-        .note("")
-        .code;
+    let code = FreecadLossCode::WriterRecordOmitted.note("").code;
     let charged = |ir: &cadmpeg_ir::CadIr| {
         let id = ir.design.parameters[0].id.as_str();
         let plan = FcstdCodec.plan(EncodeInput::new(ir, None)).unwrap();

@@ -3779,10 +3779,12 @@ Parametric construction compiles a resolved design history into `PartDesign::Bod
 objects (each with an `App::Origin`, `Group`, `Tip`, and `<ObjectDeps>`),
 `Sketcher::SketchObject` profiles, `PartDesign::Pad` and `PartDesign::Pocket` features,
 and a `Spreadsheet::Sheet` (`Parameters`) with `ExpressionEngine` entries for
-non-literal parameter references. Admission requires one resolved product definition
-and one ordered scope with no occurrences, assemblies, configurations, suppression,
-rollback, unstated history, or unproduced bodies; XY-plane sketches with one simple closed loop of
-lines or circles and consistent construction geometry; and one-sided, positive, blind, profile-normal
+non-literal parameter references. Admission requires one ordered scope and the one resolved
+product definition that it builds, with no occurrences, assemblies, configurations, suppression,
+rollback, unstated history, or unproduced bodies. Each other product definition must be an
+external document without bodies: `fcstd/writer.record-omitted` names it, and each feature
+with a link to it that stored geometry replaces. Admission also requires XY-plane sketches
+with one simple closed loop of lines or circles and consistent construction geometry; and one-sided, positive, blind, profile-normal
 solid `NewBody` pads or single-resolved-target `Cut` pockets. Where one feature is outside
 these admission limits, the writer takes the first usable state that the document stores at
 or after that feature, provided that the state is one solid body whose face boundaries close in the parameters of their surfaces and that

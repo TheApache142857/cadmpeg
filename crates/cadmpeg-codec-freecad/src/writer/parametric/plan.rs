@@ -17,12 +17,14 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::string_values::strings_in;
 
 use super::features::{self, Bodies, Sweep};
 use super::parameters::Parameters;
 use super::records::Records;
 use super::sketch::{self, SketchPlan};
 use super::{local_settings, omitted_fields, unsupported};
+use crate::loss::FreecadLossCode;
 use crate::writer::synthesis::dropped;
 
 pub(super) struct Plan<'a> {
@@ -64,7 +66,6 @@ fn scope(ir: &CadIr) -> Result<(&DesignScope, &ProductDefinition), CodecError> {
         matches!(definition.storage, Storage::External(_))
             && definition.bodies.is_empty()
             && definition.instance_bodies.is_empty()
-            && definition.occurrences.is_empty()
     };
     let ([definition], true) = (built.as_slice(), others.iter().all(is_source)) else {
         return Err(unsupported("expected one product definition"));
@@ -113,6 +114,30 @@ fn scope(ir: &CadIr) -> Result<(&DesignScope, &ProductDefinition), CodecError> {
         )));
     }
     Ok((scope, definition))
+}
+
+/// The loss of the external document `source`, and that of the link of each
+/// `frozen` feature to it.
+fn omit_document(losses: &mut Vec<LossNote>, source: &ProductDefinition, frozen: &[&Feature]) {
+    let path = source.name().unwrap_or("without a name");
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let code = FreecadLossCode::WriterRecordOmitted;
+    losses.push(
+        code.note(format!(
+            "FCStd export omits the external document {name}, which no occurrence places."
+        ))
+        .with_entity(source.id.as_str()),
+    );
+    for feature in frozen {
+        if strings_in(*feature).contains(source.id.as_str()) {
+            losses.push(
+                code.note(format!(
+                    "FCStd export writes stored geometry in place of a feature and omits its link to the external document {name}."
+                ))
+                .with_entity(feature.id.as_str()),
+            );
+        }
+    }
 }
 
 pub(super) struct Entry<'a> {
@@ -306,10 +331,12 @@ fn lower_each<'a>(
     let mut lineage = Bodies::default();
     let mut steps = Vec::new();
     let mut sheet = None;
+    let mut frozen = Vec::new();
     for (index, Entry { feature, body }) in order.into_iter().enumerate() {
         let id = &feature.id;
         *at = Some(index);
         if index < stored {
+            frozen.push(feature);
             match &feature.definition.operation {
                 FeatureOperation::Sketch(sketch) => {
                     available.insert(sketch, (body, feature));
@@ -529,11 +556,7 @@ fn lower_each<'a>(
     );
     for source in &ir.model.product_definitions {
         if source.id != definition.id {
-            dropped(
-                losses,
-                source.id.as_str(),
-                "external document that no occurrence places",
-            );
+            omit_document(losses, source, &frozen);
         }
     }
     for container in &design.containers {
