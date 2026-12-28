@@ -7,7 +7,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation, FuzzyTolerance};
-use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
+use cadmpeg_ir::design::ops::sketch::Sketch;
 use cadmpeg_ir::design::options::{Boolean, LoopNesting, Targets};
 use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::refs::Member;
@@ -17,12 +18,12 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::string_values::strings_in;
+use cadmpeg_ir::string_values::string_values;
 
 use super::features::{self, Bodies, Sweep};
 use super::parameters::Parameters;
 use super::records::Records;
-use super::sketch::{self, SketchPlan};
+use super::sketch::{self, Members, SketchPlan};
 use super::{local_settings, omitted_fields, unsupported};
 use crate::loss::FreecadLossCode;
 use crate::writer::synthesis::dropped;
@@ -116,28 +117,53 @@ fn scope(ir: &CadIr) -> Result<(&DesignScope, &ProductDefinition), CodecError> {
     Ok((scope, definition))
 }
 
-/// The loss of the external document `source`, and that of the link of each
-/// `frozen` feature to it.
-fn omit_document(losses: &mut Vec<LossNote>, source: &ProductDefinition, frozen: &[&Feature]) {
-    let path = source.name().unwrap_or("without a name");
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+/// The losses of the external documents beside the product `built`, and of the
+/// links to them in the `frozen` features, which stored geometry replaces. The
+/// records of the sketch of such a feature are in `sketches`.
+fn omit_documents(
+    ir: &CadIr,
+    built: &ProductDefinition,
+    frozen: &[&Feature],
+    sketches: &BTreeMap<&SketchId, (&Sketch, Members<'_>)>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
     let code = FreecadLossCode::WriterRecordOmitted;
-    losses.push(
-        code.note(format!(
-            "FCStd export omits the external document {name}, which no occurrence places."
-        ))
-        .with_entity(source.id.as_str()),
-    );
+    let definitions = &ir.model.product_definitions;
+    let sources: BTreeSet<&str> = definitions
+        .iter()
+        .filter(|definition| definition.id != built.id)
+        .map(|definition| definition.id.as_str())
+        .collect();
+    if sources.is_empty() {
+        return Ok(());
+    }
+    losses.extend(sources.iter().map(|source| {
+        code.note("FCStd export omits an external document that no occurrence places.")
+            .with_entity(*source)
+    }));
     for feature in frozen {
-        if strings_in(*feature).contains(source.id.as_str()) {
+        let mut is_linked = false;
+        let mut visit = |text: &str| is_linked |= sources.contains(text);
+        string_values(*feature, &mut visit)?;
+        if let FeatureOperation::Sketch(id) = &feature.definition.operation {
+            if let Some((sketch, members)) = sketches.get(id) {
+                string_values(*sketch, &mut visit)?;
+                for entity in &members.entities {
+                    string_values(*entity, &mut visit)?;
+                }
+                for constraint in &members.constraints {
+                    string_values(*constraint, &mut visit)?;
+                }
+            }
+        }
+        if is_linked {
             losses.push(
-                code.note(format!(
-                    "FCStd export writes stored geometry in place of a feature and omits its link to the external document {name}."
-                ))
-                .with_entity(feature.id.as_str()),
+                code.note("FCStd export writes stored geometry in place of a feature and omits its link to an external document.")
+                    .with_entity(feature.id.as_str()),
             );
         }
     }
+    Ok(())
 }
 
 pub(super) struct Entry<'a> {
@@ -336,7 +362,12 @@ fn lower_each<'a>(
         let id = &feature.id;
         *at = Some(index);
         if index < stored {
-            frozen.push(feature);
+            if !matches!(
+                feature.definition.operation,
+                FeatureOperation::Spreadsheet(_)
+            ) {
+                frozen.push(feature);
+            }
             match &feature.definition.operation {
                 FeatureOperation::Sketch(sketch) => {
                     available.insert(sketch, (body, feature));
@@ -518,9 +549,11 @@ fn lower_each<'a>(
         }
     }
     *at = None;
+    let mut replaced = BTreeMap::new();
     if stored > 0 {
         for (sketch, (_, owner)) in available {
-            if sketches.remove(sketch).is_some() {
+            if let Some(record) = sketches.remove(sketch) {
+                replaced.insert(sketch, record);
                 dropped(
                     losses,
                     owner.id.as_str(),
@@ -554,11 +587,11 @@ fn lower_each<'a>(
         scope.definition.as_str(),
         "source scope roots and current state records replaced by PartDesign bodies",
     );
-    for source in &ir.model.product_definitions {
-        if source.id != definition.id {
-            omit_document(losses, source, &frozen);
-        }
-    }
+    frozen.retain(|feature| match &feature.definition.operation {
+        FeatureOperation::Sketch(id) => replaced.contains_key(id),
+        _ => true,
+    });
+    omit_documents(ir, definition, &frozen, &replaced, losses)?;
     for container in &design.containers {
         dropped(
             losses,

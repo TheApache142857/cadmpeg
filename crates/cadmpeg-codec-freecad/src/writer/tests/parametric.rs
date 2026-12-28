@@ -24,8 +24,8 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SpreadsheetId};
 use cadmpeg_ir::design::names::{CodecName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
-    DistanceAxis, EntityDefinition, Operand, Planar, PlanarCurve, RadialMeasure, SketchLoop,
-    SketchPlane, SketchRelation,
+    Derivation, DerivationMode, DistanceAxis, EntityDefinition, EntityForm, Operand, Planar,
+    PlanarCurve, RadialMeasure, SketchLoop, SketchPlane, SketchRelation,
 };
 use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, ExtrudeDraft};
 use cadmpeg_ir::design::options::{
@@ -36,8 +36,8 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{
-    Anchor, BoundaryUse, DefinitionRef, Fragment, OccurrencePath, PickTarget, Picks,
-    PrincipalEntity, Selection, SketchRegion, Unordered,
+    Anchor, BoundaryUse, DefinitionRef, Fragment, OccurrencePath, PickContext, PickTarget, Picked,
+    Picks, PrincipalEntity, Selection, SketchRegion, Unordered,
 };
 use cadmpeg_ir::design::spreadsheet::{CellAddress, Spreadsheet, SpreadsheetCell};
 use cadmpeg_ir::design::units::{Unit, UnitSymbol, ValueKind};
@@ -1266,7 +1266,7 @@ fn omitted_entities(report: &ExportReport) -> Vec<&str> {
 }
 
 /// Where the stored state replaces a feature with a link to an external
-/// document, a loss names the document and another one names the feature.
+/// document, a loss names the document and another one names each feature.
 #[test]
 fn a_loss_names_a_frozen_feature_that_links_to_an_external_document() {
     let mut ir = pocket_in_a_stored_pad();
@@ -1287,14 +1287,32 @@ fn a_loss_names_a_frozen_feature_that_links_to_an_external_document() {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };
-    let mut features = ir.design.features.iter_mut();
-    let feature = features.find(|feature| feature.id == pad).unwrap();
-    feature.definition.operation = operation;
+    design::feature(&mut ir, "Pad").definition.operation = operation;
+    let sketch = design::sketch_id("Sketch");
+    let origin = PickTarget::Principal {
+        entity: PrincipalEntity::Origin,
+        container: None,
+    };
+    let context = PickContext::Definition(DefinitionRef::new(source.clone()));
+    let pick = Picked {
+        context: Some(context),
+        ..Picked::new(origin)
+    };
+    let mut entities = ir.design.sketch_entities.iter_mut();
+    let entity = entities.find(|entity| entity.sketch == sketch).unwrap();
+    entity.definition = EntityDefinition::Defined {
+        form: Box::new(EntityForm::Derived(Box::new(Derivation::new(
+            DerivationMode::Project,
+            Selection::one(Anchor::Input, pick),
+        )))),
+        solved: Some(design::line([0.0, 0.0], [10.0, 0.0])),
+    };
     let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
     assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    let profile = design::feature_id("Sketch");
     assert_eq!(
         omitted_entities(plan.report()),
-        [source.as_str(), pad.as_str()]
+        [source.as_str(), profile.as_str(), pad.as_str()]
     );
 }
 
