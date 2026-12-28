@@ -28,11 +28,12 @@ fn component_insert_binds_the_occurrence_a_joint_moved() {
         .native_ref
         .as_ref()
         .is_some_and(|r| r.as_str().starts_with("f3d:xref:"))));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| loss.code != F3dLossCode::FeatureComponentInsertMembershipAssumed.kind()));
+    assert!(result.report().losses.iter().all(|loss| [
+        F3dLossCode::FeatureComponentInsertMembershipAssumed,
+        F3dLossCode::FeatureComponentInsertFrameFormAssumed,
+    ]
+    .iter()
+    .all(|code| loss.code != code.kind())));
     let plate = ir
         .model
         .occurrences
