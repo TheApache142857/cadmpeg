@@ -63,22 +63,6 @@ pub(super) fn project_scopes(
     body_states: &[i64],
     scopes: Vec<cadmpeg_f3d_native::records::feature::scope::DesignParameterScope>,
 ) -> (Vec<LossNote>, crate::design_v11::StatedOutputs) {
-    let records = crate::design_v11::records::Records {
-        design_parameter_scopes: scopes,
-        ..Default::default()
-    };
-    project_records(design, tails, smbh, body_states, records)
-}
-
-/// [`project_blob`] of a document with the records `records`, with the features
-/// whose bodies its states give.
-pub(super) fn project_records(
-    design: &mut Design,
-    tails: &Tails<'_>,
-    smbh: &[u8],
-    body_states: &[i64],
-    records: crate::design_v11::records::Records,
-) -> (Vec<LossNote>, crate::design_v11::StatedOutputs) {
     let bytes = f3d_with_smbh(smbh);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
@@ -106,7 +90,8 @@ pub(super) fn project_records(
         .collect();
     let records = crate::design_v11::records::Records {
         body_states,
-        ..records
+        design_parameter_scopes: scopes,
+        ..Default::default()
     };
     let mut losses = Vec::new();
     let projection = project(

@@ -507,6 +507,10 @@ macro_rules! declare_records {
 
         #[cfg(test)]
         impl Records {
+            pub(crate) fn new_components(&mut self) -> &mut [DesignNewComponent] {
+                &mut self.design_new_components
+            }
+
             /// Each arena with the fields of its records, also those that the
             /// comparison of two records leaves out.
             pub(crate) fn rows(&self) -> Vec<(&'static str, Vec<String>)> {

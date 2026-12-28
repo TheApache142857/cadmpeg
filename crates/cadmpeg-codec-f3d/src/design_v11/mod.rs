@@ -1054,7 +1054,9 @@ pub(crate) fn project(
 }
 
 fn drop_pre_state_records(records: &mut Records) {
-    records.design_new_components = Vec::new();
+    let components = &mut records.design_new_components;
+    components.retain(|group| !group.rows.is_empty());
+    components.shrink_to_fit();
     records.design_timeline_groups = Vec::new();
     records.design_types = Vec::new();
     records.design_parameter_owners = Vec::new();

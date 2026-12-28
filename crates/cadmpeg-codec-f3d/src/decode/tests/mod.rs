@@ -22,6 +22,7 @@ mod topology;
 mod xref;
 
 mod identities_and_reports;
+mod new_component_poses;
 mod projection_gaps;
 mod projection_losses;
 mod related_headers;
