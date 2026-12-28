@@ -1336,10 +1336,10 @@ fn a_loss_names_a_frozen_feature_that_links_to_an_external_document() {
     }
 }
 
-/// A live pocket does not take a sketch before the stored geometry that works
-/// in another component.
+/// A live pocket does not take a sketch before the stored geometry that states
+/// a placement or another component.
 #[test]
-fn a_live_feature_does_not_use_a_stored_sketch_of_another_component() {
+fn a_live_feature_does_not_use_a_stored_sketch_that_stands_elsewhere() {
     let mut ir = pocket_in_a_stored_pad();
     let members = design::members(&mut ir);
     let at = |members: &[Member], key: &str| {
@@ -1348,14 +1348,19 @@ fn a_live_feature_does_not_use_a_stored_sketch_of_another_component() {
     };
     let (pad, sketch) = (at(members, "Pad"), at(members, "Sketch001"));
     members.swap(pad, sketch);
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+
+    let mut placed = ir.clone();
+    let placement = design::construction(Vec::new(), Some(frame_at_z(2.0)));
+    design::feature(&mut placed, "Sketch001").placement = Some(Box::new(placement));
+    expect_bodies_without_history(&placed);
+
     let source: ProductDefinitionId = "synthetic:test:product#source".try_into().unwrap();
     ir.model.product_definitions.push(ProductDefinition::new(
         source.clone(),
         Storage::External(ExternalDocument::default()),
     ));
-    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
-    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
-
     design::feature(&mut ir, "Sketch001").component = Some(source);
     expect_bodies_without_history(&ir);
 }

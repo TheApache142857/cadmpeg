@@ -117,8 +117,8 @@ fn scope(ir: &CadIr) -> Result<(&DesignScope, &ProductDefinition), CodecError> {
     Ok((scope, definition))
 }
 
-/// Whether the component of `feature`, its placement or an assembly puts it
-/// elsewhere than in the frame of the product that `scope` builds.
+/// Whether `feature` states a placement, an assembly context or a component
+/// other than the product that `scope` builds.
 fn is_placed_elsewhere(feature: &Feature, scope: &DesignScope) -> bool {
     let mut beside = feature.beside_operation(&feature.definition);
     let component = feature.component.as_ref();

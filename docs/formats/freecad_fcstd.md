@@ -3784,9 +3784,9 @@ product definition that it builds, with no occurrences, assemblies, configuratio
 rollback, unstated history, or unproduced bodies. Each other product definition must be an
 external document without bodies and without instance bodies. The file omits it, which does not
 stop construction: `fcstd/writer.record-omitted` names it, and each feature before the stored
-geometry that has a link to it. Admission also requires XY-plane sketches with one simple closed loop of lines or circles and consistent construction geometry; and one-sided, positive, blind, profile-normal
+geometry that has a link to it in its own record or in the records of its omitted sketch. Admission also requires XY-plane sketches with one simple closed loop of lines or circles and consistent construction geometry; and one-sided, positive, blind, profile-normal
 solid `NewBody` pads or single-resolved-target `Cut` pockets. A pad or a pocket does not take a
-sketch that a placement, an assembly or another component puts elsewhere. Where one feature is outside
+sketch that states a placement, an assembly context or another component. Where one feature is outside
 these admission limits, the writer takes the first usable state that the document stores at
 or after that feature, provided that the state is one solid body whose face boundaries close in the parameters of their surfaces and that
 the features behind it are within the limits. A `Part::Feature` named `StoredGeometry` holds
