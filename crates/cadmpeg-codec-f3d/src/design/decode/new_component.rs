@@ -158,7 +158,7 @@ impl Assumed {
             (
                 step,
                 &self.member_bytes,
-                "new-component creation step(s) store or omit the byte of value 1 after the carrier reference, and the type table of the segment has no single version of the scope-member type that states that form; the byte is read as the scope-member byte, and the length of the step selects the form",
+                "new-component creation step(s) store or omit the byte of value 1 after the carrier reference, and the type table of the segment does not have exactly one version of the scope-member type, or that version does not state that form; the byte is read as the scope-member byte, and the length of the step selects the form",
             ),
             (
                 step,
