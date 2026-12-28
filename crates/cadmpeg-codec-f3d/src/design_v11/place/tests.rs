@@ -35,7 +35,8 @@ fn set(operation: FeatureOperation) -> (Vec<OccurrenceId>, NativeOptions) {
 }
 
 /// Two items name one occurrence. The first one creates it where its group alone
-/// has neither rows nor a set step flag, and where it is active.
+/// has neither rows nor a set step flag, where it is active, and where the
+/// document has one timeline.
 #[test]
 fn of_two_groups_with_one_occurrence_the_first_plain_one_creates_it() {
     use crate::tree::operand_keys::OperandKeys;
@@ -46,6 +47,7 @@ fn of_two_groups_with_one_occurrence_the_first_plain_one_creates_it() {
     use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponentRow;
     use cadmpeg_ir::design::container::OrderedKind;
     use cadmpeg_ir::design::feature::FeatureDefinition;
+    use cadmpeg_ir::design::ids::ContainerId;
     use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 
     let stream = "f3d:Design/BulkStream.dat";
@@ -75,6 +77,7 @@ fn of_two_groups_with_one_occurrence_the_first_plain_one_creates_it() {
     let places = super::super::joint::Places::new(&definitions, &occurrences, &keys);
     let ids =
         ["first", "second"].map(|key| FeatureId::mint(format!("f3d:model:feature#{key}")).unwrap());
+    let elsewhere = FeatureId::mint("f3d:model:feature#elsewhere").unwrap();
     let group = |record_index: u32| DesignNewComponent {
         id: format!("{stream}:design-new-component#{record_index}"),
         byte_offset: u64::from(record_index),
@@ -149,49 +152,55 @@ fn of_two_groups_with_one_occurrence_the_first_plain_one_creates_it() {
             design_component_occurrences: vec![carrier.clone()],
             ..Default::default()
         };
-        let mut features = ids.clone().map(|id| {
-            let operation = FeatureOperation::Native {
-                kind: cadmpeg_ir::codec_name!("f3d:NewComponent"),
-                marker: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            };
-            Feature::new(id, FeatureDefinition::new(operation))
-        });
-        features[0].suppressed = Some(Dimension::Literal(suppressed));
-        let timeline = Container::Ordered {
-            id: cadmpeg_ir::design::ids::ContainerId::mint("f3d:model:container#timeline").unwrap(),
+        let timeline = |key: &str, members: &[FeatureId], rollback| Container::Ordered {
+            id: ContainerId::mint(format!("f3d:model:container#{key}")).unwrap(),
             name: None,
             kind: OrderedKind::Timeline,
-            members: order.map(|at| Member::Feature(ids[at].clone())).to_vec(),
+            members: members.iter().cloned().map(Member::Feature).collect(),
             folders: Vec::new(),
             rollback,
             placement: None,
         };
+        let own = timeline("own", &order.map(|at| ids[at].clone()), rollback);
+        let other = timeline("other", std::slice::from_ref(&elsewhere), end());
         let items = BTreeMap::from([
             (ids[0].clone(), (stream.to_owned(), 10)),
             (ids[1].clone(), (stream.to_owned(), 20)),
         ]);
-        let mut losses = Vec::new();
-        creations(
-            &mut features,
-            &[timeline],
-            &items,
-            &records,
-            &places,
-            &BTreeSet::from([root.clone()]),
-            &mut losses,
-        );
-        let places_it = features
-            .each_ref()
-            .map(|feature| matches!(feature.definition.operation, FeatureOperation::Place(_)));
-        assert_eq!(places_it, [creates, false], "{case}");
-        assert_eq!(losses.len(), usize::from(creates && has_second), "{case}");
-        for loss in losses {
-            let code = crate::loss::F3dLossCode::HistoryNewComponentFormAssumed;
-            assert_eq!(loss.code, code.kind());
-            let names = format!("groups {}", group(20).id);
-            assert!(loss.message.contains(&names), "{}", loss.message);
+        for containers in [vec![own.clone()], vec![own, other]] {
+            let case = format!("{case}, {} timeline(s)", containers.len());
+            let creates = creates && (containers.len() == 1 || !has_second);
+            let mut features = ids.clone().map(|id| {
+                let operation = FeatureOperation::Native {
+                    kind: cadmpeg_ir::codec_name!("f3d:NewComponent"),
+                    marker: None,
+                    native_options: NativeOptions::new(),
+                    source_settings: NativeOptions::new(),
+                };
+                Feature::new(id, FeatureDefinition::new(operation))
+            });
+            features[0].suppressed = Some(Dimension::Literal(suppressed));
+            let mut losses = Vec::new();
+            creations(
+                &mut features,
+                &containers,
+                &items,
+                &records,
+                &places,
+                &BTreeSet::from([root.clone()]),
+                &mut losses,
+            );
+            let places_it = features
+                .each_ref()
+                .map(|feature| matches!(feature.definition.operation, FeatureOperation::Place(_)));
+            assert_eq!(places_it, [creates, false], "{case}");
+            assert_eq!(losses.len(), usize::from(creates && has_second), "{case}");
+            for loss in losses {
+                let code = crate::loss::F3dLossCode::HistoryNewComponentFormAssumed;
+                assert_eq!(loss.code, code.kind());
+                let names = format!("groups {}", group(20).id);
+                assert!(loss.message.contains(&names), "{}", loss.message);
+            }
         }
     }
 }

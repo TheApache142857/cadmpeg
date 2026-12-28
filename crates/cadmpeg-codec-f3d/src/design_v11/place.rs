@@ -41,11 +41,15 @@ struct Naming<'a> {
 
 /// The group whose item creates the occurrence that `namings` name. That is the
 /// only group. Of several, it is the first one, if its item is active and it
-/// alone has neither rows nor a set step flag.
-fn creator<'a>(namings: &[Naming<'a>]) -> Option<&'a DesignNewComponent> {
+/// alone has neither rows nor a set step flag. All placements of an occurrence
+/// must be members of one ordered container, so this needs a single timeline.
+fn creator<'a>(namings: &[Naming<'a>], containers: &[Container]) -> Option<&'a DesignNewComponent> {
     if let [only] = namings {
         return Some(only.group);
     }
+    let [_] = containers else {
+        return None;
+    };
     let is_plain = |group: &DesignNewComponent| {
         group.rows.is_empty() && !group.no_result && !group.rolled_back
     };
@@ -176,7 +180,7 @@ pub(super) fn creations(
     }
     let creators = placed
         .iter()
-        .filter_map(|(occurrence, namings)| Some((occurrence, creator(namings)?)))
+        .filter_map(|(occurrence, namings)| Some((occurrence, creator(namings, containers)?)))
         .collect::<HashMap<_, _>>();
     candidates.retain(|_, (_, group, _, occurrence)| {
         creators
