@@ -697,6 +697,7 @@ pub(crate) fn project(
             records,
             &component_places,
             &spanned,
+            losses,
         );
         let bodiless = bodies.is_empty() && !(prefix.is_empty() && consumed_bodies);
         let (current, unproduced) = match projected.containers.first() {

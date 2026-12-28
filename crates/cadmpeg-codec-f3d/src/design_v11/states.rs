@@ -4197,7 +4197,8 @@ impl<'r> Reader<'r, '_> {
         for (position, member) in built.iter().enumerate() {
             match self.entry(member, position, &histories, configuration)? {
                 Some(mut entry) => {
-                    entry.creates = creates(self.ir, entry.feature, configuration, &mut placed_by);
+                    entry.creates = creates(self.ir, entry.feature, configuration, &mut placed_by)
+                        && !self.owned.can_move(entry.stream, entry.record);
                     let linked = linked(self.tails, &entry, &items, &linking, &histories);
                     let left = left_open(self.owned, self.tails, &entry, &items, &linked);
                     entry.open = entry.open.or(left);

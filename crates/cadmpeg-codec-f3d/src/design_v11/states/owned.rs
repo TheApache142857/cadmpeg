@@ -44,6 +44,8 @@ impl Owned<'_> {
 pub(super) struct Items<'a> {
     owned: HashMap<(&'a str, u64), Vec<Owned<'a>>>,
     creating: HashSet<(&'a str, u64)>,
+    /// The new-component items with rows, which can move other components (DR-4065C).
+    moving: HashSet<(&'a str, u64)>,
     left: HashSet<(&'a str, u64)>,
     pub(super) unread: BTreeMap<usize, String>,
 }
@@ -63,6 +65,15 @@ impl<'a> Items<'a> {
                 .filter_map(|scope| {
                     let stream = native_stream(&scope.id).unwrap_or(DEFAULT_STREAM);
                     Some((stream, u64::from(scope.component_item?.item.value)))
+                })
+                .collect(),
+            moving: records
+                .design_new_components
+                .iter()
+                .filter(|group| !group.rows.is_empty())
+                .map(|group| {
+                    let stream = native_stream(&group.id).unwrap_or(DEFAULT_STREAM);
+                    (stream, u64::from(group.record_index))
                 })
                 .collect(),
             ..Self::default()
@@ -209,6 +220,10 @@ impl<'a> Items<'a> {
 
     pub(super) fn creates(&self, stream: &str, record: u64) -> bool {
         self.creating.contains(&(stream, record))
+    }
+
+    pub(super) fn can_move(&self, stream: &str, record: u64) -> bool {
+        self.moving.contains(&(stream, record))
     }
 
     pub(super) fn leaves(&self, stream: &str, record: u64) -> bool {

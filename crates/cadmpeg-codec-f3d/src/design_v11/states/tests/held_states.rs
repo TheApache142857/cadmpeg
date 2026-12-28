@@ -92,6 +92,70 @@ fn an_item_that_only_creates_the_occurrences_it_places_assumes_no_pose_before_it
 }
 
 #[test]
+fn a_created_component_whose_group_has_rows_leaves_the_earlier_poses_assumed() {
+    use cadmpeg_f3d_native::records::feature::new_component::{
+        DesignNewComponent, DesignNewComponentRow,
+    };
+    const BULK: &str = "f3d:Design/BulkStream.dat";
+    let smbh = crate::test_support::history_stream::DesignScale {
+        states: 2,
+        bodies: 2,
+        faces_per_body: 1,
+        updates_per_state: 1,
+    }
+    .history_smbh();
+    let decoded = crate::test_support::round_trip::decode_smbh(&smbh, "two bodies");
+    let geometry = decoded.ir().geometry.clone();
+    for has_rows in [false, true] {
+        let names = ["a", "place1", "c"];
+        let mut design = design(&names, "c", geometry.bodies.clone());
+        design.ir.geometry = geometry.clone();
+        for (name, record) in names.iter().zip(10..) {
+            let item = (BULK.to_owned(), record);
+            design.scope.items.insert(feature_id(name), item);
+        }
+        let tail = |state| Tail {
+            state: Some(state),
+            previous: Some(state - 1),
+            flags: None,
+            history: None,
+            linked: &[],
+        };
+        let tails = Tails::from([((BULK, 10), tail(2)), ((BULK, 12), tail(3))]);
+        let row = DesignNewComponentRow {
+            locator_record_index: 60,
+            matrix: None,
+        };
+        let group = DesignNewComponent {
+            id: format!("{BULK}:design-new-component#100"),
+            byte_offset: 100,
+            record_index: 11,
+            rows: has_rows.then_some(row).into_iter().collect(),
+            step_record_index: 21,
+            step_byte_offset: 200,
+            occurrence_record_index: 22,
+            no_result: false,
+            rolled_back: false,
+        };
+        let records = crate::design_v11::records::Records {
+            design_new_components: vec![group],
+            ..Default::default()
+        };
+        let (losses, _) = super::starts::project_records(&mut design, &tails, &smbh, &[], records);
+        assert!(design
+            .ir
+            .design
+            .evaluations
+            .iter()
+            .any(|evaluation| evaluation.of == after("a")));
+        let assumed = losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind());
+        assert_eq!(assumed, has_rows, "{losses:#?}");
+    }
+}
+
+#[test]
 fn the_states_after_the_last_item_that_moves_occurrences_take_no_pose_loss() {
     let design = design(&["joint", "a", "c"], "c", Vec::new());
     let outcome = run(

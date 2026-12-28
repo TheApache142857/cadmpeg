@@ -40,7 +40,9 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
         DesignComponentOccurrencePlacement,
     };
-    use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
+    use cadmpeg_f3d_native::records::feature::new_component::{
+        DesignNewComponent, DesignNewComponentRow,
+    };
     use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
         DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
     };
@@ -170,11 +172,68 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         &records,
         &places,
         &spanned,
+        &mut Vec::new(),
     );
     assert_eq!(moved.get(&cut_id), Some(&occurrence_id));
     assert!(
         matches!(&features[0].definition.operation, FeatureOperation::Place(place) if place.occurrence == occurrence_id)
     );
+
+    let second_id = FeatureId::mint("f3d:model:feature#second").unwrap();
+    let mut both = initial.clone();
+    both.push(feature(
+        second_id.clone(),
+        native(cadmpeg_ir::codec_name!("f3d:NewComponent")),
+        format!("{stream}:design-feature-timeline#501"),
+    ));
+    let mut both_items = items.clone();
+    both_items.insert(second_id.clone(), (stream.to_owned(), 20));
+    let containers = [container(vec![
+        Member::Feature(group_id.clone()),
+        Member::Feature(second_id),
+    ])];
+    let row = DesignNewComponentRow {
+        locator_record_index: 60,
+        matrix: None,
+    };
+    let with =
+        |rows: &[DesignNewComponentRow], [no_result, rolled_back]: [bool; 2]| DesignNewComponent {
+            id: format!("{stream}:design-new-component#400"),
+            byte_offset: 400,
+            record_index: 20,
+            rows: rows.to_vec(),
+            step_record_index: 21,
+            step_byte_offset: 500,
+            occurrence_record_index: 12,
+            no_result,
+            rolled_back,
+        };
+    for (second, creates) in [
+        (with(&[row], [false, false]), true),
+        (with(&[], [true, false]), true),
+        (with(&[], [false, true]), true),
+        (with(&[], [false, false]), false),
+    ] {
+        records.design_new_components.push(second);
+        let mut features = both.clone();
+        let mut losses = Vec::new();
+        creations(
+            &mut features,
+            &containers,
+            &both_items,
+            &records,
+            &places,
+            &spanned,
+            &mut losses,
+        );
+        let placed = features
+            .iter()
+            .map(|feature| matches!(feature.definition.operation, FeatureOperation::Place(_)))
+            .collect::<Vec<_>>();
+        assert_eq!(placed, [creates, false, false]);
+        assert_eq!(losses.len(), usize::from(creates));
+        records.design_new_components.pop();
+    }
 
     let mut features = initial.clone();
     let containers = [container(vec![
@@ -188,7 +247,8 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
             &items,
             &records,
             &places,
-            &spanned
+            &spanned,
+            &mut Vec::new()
         )
         .get(&cut_id),
         Some(&occurrence_id)
@@ -206,7 +266,8 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
             &items,
             &records,
             &places,
-            &spanned
+            &spanned,
+            &mut Vec::new()
         )
         .get(&cut_id),
         Some(&occurrence_id)
@@ -229,6 +290,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
             &records,
             &places,
             &spanned,
+            &mut Vec::new(),
         );
         assert_eq!(moved.get(&cut_id), Some(&occurrence_id), "{read}");
     }
@@ -250,7 +312,8 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         &items,
         &records,
         &places,
-        &spanned
+        &spanned,
+        &mut Vec::new()
     )
     .is_empty());
 
@@ -262,7 +325,8 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         &items,
         &records,
         &places,
-        &spanned
+        &spanned,
+        &mut Vec::new()
     )
     .is_empty());
     assert!(matches!(
@@ -293,7 +357,8 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         &items,
         &records,
         &ambiguous,
-        &spanned
+        &spanned,
+        &mut Vec::new()
     )
     .is_empty());
     assert!(matches!(
@@ -743,6 +808,7 @@ fn reparent_pass_two_does_not_override_pass_one_ambiguity() {
         &records,
         &places,
         &spanned,
+        &mut Vec::new(),
     );
     assert_eq!(
         moved.get(&cut_id),

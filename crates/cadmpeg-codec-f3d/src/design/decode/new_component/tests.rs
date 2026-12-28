@@ -201,6 +201,19 @@ fn a_record_that_two_type_rows_register_keeps_both_types() {
 }
 
 #[test]
+fn a_step_in_a_segment_without_one_member_version_is_not_measured_against_one() {
+    for versions in [&[][..], &[1, 2], &[3]] {
+        let stored = Stored {
+            versions,
+            ..Stored::default()
+        };
+        let (code, text) = stored.one().1.expect("the form of the step is assumed");
+        assert_eq!(code, "history.new-component-step-flag-assumed");
+        assert!(text.contains("has no single version"), "{text}");
+    }
+}
+
+#[test]
 fn a_group_is_read_only_when_each_part_has_its_form() {
     let mut nonfinite = MATRIX;
     nonfinite[3] = f64::NAN;

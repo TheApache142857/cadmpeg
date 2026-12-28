@@ -23,11 +23,25 @@ use super::body::Source;
 use super::joint::Places;
 use super::records::Records;
 use crate::design::features::{composed_name_loss, stored_name};
+use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
 use cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_ir::design::construction::{kinds, Construction, PostStep};
 use cadmpeg_ir::design::ops::assembly::PlacementBase;
+
+/// The one group of `groups`, or the one of them without rows and without a set
+/// step flag.
+fn sole_creator<'a>(groups: &[&'a DesignNewComponent]) -> Option<&'a DesignNewComponent> {
+    if let [group] = groups {
+        return Some(group);
+    }
+    let mut plain = groups
+        .iter()
+        .filter(|group| group.rows.is_empty() && !group.no_result && !group.rolled_back);
+    plain.next().filter(|_| plain.next().is_none()).copied()
+}
 
 pub(super) fn creations(
     features: &mut [Feature],
@@ -36,6 +50,7 @@ pub(super) fn creations(
     records: &Records,
     places: &Places<'_>,
     spanned: &BTreeSet<ProductDefinitionId>,
+    losses: &mut Vec<LossNote>,
 ) -> HashMap<FeatureId, OccurrenceId> {
     let Some(item_kind) = NonBlankString::new("NewComponent") else {
         return HashMap::new();
@@ -97,7 +112,7 @@ pub(super) fn creations(
         }
     }
     let mut candidates = HashMap::new();
-    let mut placed = HashMap::<OccurrenceId, Option<()>>::new();
+    let mut placed = HashMap::<OccurrenceId, Vec<&DesignNewComponent>>::new();
     for feature in features.iter() {
         if !listed.contains(&feature.id) {
             continue;
@@ -128,13 +143,38 @@ pub(super) fn creations(
         {
             continue;
         }
-        cadmpeg_core::decode::insert_unique(&mut placed, occurrence.id.clone(), ());
+        placed.entry(occurrence.id.clone()).or_default().push(group);
         candidates.insert(
             feature.id.clone(),
             (stream.as_str(), group, carrier, occurrence.id.clone()),
         );
     }
-    candidates.retain(|_, (_, _, _, occurrence)| placed.get(occurrence) == Some(&Some(())));
+    let creators = placed
+        .iter()
+        .filter_map(|(occurrence, groups)| Some((occurrence, sole_creator(groups)?)))
+        .collect::<HashMap<_, _>>();
+    candidates.retain(|_, (_, group, _, occurrence)| {
+        creators
+            .get(occurrence)
+            .is_some_and(|creator| creator.id == group.id)
+    });
+    for feature in features.iter() {
+        let Some((_, creator, _, occurrence)) = candidates.get(&feature.id) else {
+            continue;
+        };
+        let others = placed[occurrence]
+            .iter()
+            .filter(|group| group.id != creator.id)
+            .map(|group| group.id.as_str())
+            .collect::<Vec<_>>();
+        if !others.is_empty() {
+            losses.push(F3dLossCode::HistoryNewComponentFormAssumed.note(format!(
+                "new-component groups {} name the occurrence that group {} names also; they store rows or a set step flag, and the item of the group without them is taken to create the occurrence (DR-4065C).",
+                others.join(", "),
+                creator.id
+            )));
+        }
+    }
     let by_feature = features
         .iter()
         .map(|feature| (&feature.id, feature))
