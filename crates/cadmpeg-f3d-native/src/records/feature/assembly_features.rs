@@ -26,7 +26,9 @@ pub const UNFLAGGED_INSERT_TRANSFORM: usize = 49;
 /// Where a `Component Insert` scope stores its matrix: before the null GUID
 /// and the three zero bytes that end its prologue.
 pub fn component_insert_matrix_offset(scope: &super::scope::DesignParameterScope) -> Option<u64> {
-    use crate::layout::component_insert_scope_283_262_385 as frame;
+    const MATRIX_LEN: u64 = 16 * 8;
+    const NULL_GUID_LEN: u64 = 4 + 2 * 36;
+    const ZEROS_LEN: u64 = 3;
     if scope.canonical_name_frame_length() == Some(UNFLAGGED_INSERT_FRAME_LENGTH) {
         return scope
             .byte_offset()
@@ -34,7 +36,7 @@ pub fn component_insert_matrix_offset(scope: &super::scope::DesignParameterScope
     }
     scope
         .reference_count_offset()
-        .checked_sub(u64_from_index(frame::REFERENCE_COUNT - frame::TRANSFORM))
+        .checked_sub(MATRIX_LEN + NULL_GUID_LEN + ZEROS_LEN)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

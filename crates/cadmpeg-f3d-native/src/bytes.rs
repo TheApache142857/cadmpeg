@@ -329,9 +329,7 @@ pub fn take_reference_lossless<'a>(
     Some(reference)
 }
 
-pub const PLAIN_LOCAL_REFERENCE_LEN: usize =
-    crate::layout::component_insert_identity_scope_272_prefix::IDENTITY_MARKERS
-        - crate::layout::component_insert_identity_scope_272_prefix::RELATION_REFERENCE;
+pub const PLAIN_LOCAL_REFERENCE_LEN: usize = 11;
 
 pub const TYPED_LOCAL_REFERENCE_LEN: usize = 51;
 

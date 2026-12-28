@@ -726,27 +726,10 @@ pub(crate) fn component_insert_reference<'a>(
                 || placements_agree(
                     pose_rows(reference.transform),
                     construction.transform().rows(),
-                )
-                || legacy_carrier_kept_moved_pose(reference, construction))
+                ))
     });
     let reference = matches.next()?;
     matches.next().is_none().then_some(reference)
-}
-
-fn legacy_carrier_kept_moved_pose(
-    reference: &XrefReference,
-    construction: &DesignComponentInsertConstruction,
-) -> bool {
-    let Some(source) = &reference.placement_source else {
-        return false;
-    };
-    let Some(details) = legacy_attributed_placement_details(&source.frame_bytes) else {
-        return false;
-    };
-    let kept = pose_rows(details.transform);
-    details.carrier_record_index == u64::from(construction.carrier_record_index)
-        && details.role.eq_str(construction.neutron_role.as_str())
-        && pose_rows(reference.transform) == kept
 }
 
 pub(crate) fn unique_occurrence<'a>(
