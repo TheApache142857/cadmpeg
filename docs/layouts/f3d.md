@@ -18,7 +18,7 @@ compact `Loft` prefix and nested profile-region frames, the class-418
 operation prologues and cross-document selector, the axial `Assemble` carrier
 and selector prefixes, the non-axial assembly-operation operand-path locator run,
 locator, and wrapper, and the sheet-metal `EdgeFlange` fixed operation section
-(§3.1), plus the `Canvas` geometry and scope records, the `Decal` scope, image-record prefixes, current sketch-container visibility member, the grouped identity `Component Insert` frames, the class-`283` / class-`262` `Component Insert` scope frames with their class-`334` carrier prefix, and the local component-occurrence frames and root-instance prefix. ASM stream records are tabulated in `docs/layouts/asm.toml`. Protein page records are tabulated in `docs/layouts/protein.toml`.
+(§3.1), plus the `Canvas` geometry and scope records, the `Decal` scope, image-record prefixes, current sketch-container visibility member, the grouped identity `Component Insert` frames, the prefix of the 381-byte `Component Insert` scope, and the local component-occurrence frames and root-instance prefix. ASM stream records are tabulated in `docs/layouts/asm.toml`. Protein page records are tabulated in `docs/layouts/protein.toml`.
 The top-level manifest lineage suffix is tabulated in §1.3.
 Primary indexed-header prefixes use header-relative offsets.
 
@@ -7819,6 +7819,26 @@ Unstated regions:
 - `11..21` (10 B): The common prefix has ten zero bytes after the indexed header.
 - `36..53` (17 B): The one-member envelope has two null auxiliary references, a one-entry trailing count, and its trailing reference.
 - `61..71` (10 B): Ten zero bytes follow the role.
+
+## `component_insert_unflagged_scope_381_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 177 B
+
+Offsets are relative to the primary indexed header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_constructions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | nine zero bytes follow its primary header |
+| 11 | 9 | `zero_prefix` | `bytes[9]` | little | spec | nine zero bytes follow its primary header |
+| 20 | 5 | `empty_property_block` | `bytes[5]` | little | spec | then `01 00 00 00 00` |
+| 25 | 8 | `occurrence_identity` | `u64` | little | spec | the occurrence identity u64 at offset 25 |
+| 33 | 4 | `zero_after_identity` | `bytes[4]` | little | spec | four zero bytes |
+| 37 | 11 | `relation_reference` | `bytes[11]` | little | spec | the marked relation reference at offset 37 |
+| 48 | 1 | `presence` | `u8` | little | spec | `u8 1` at offset 48 |
+| 49 | 128 | `transform` | `f64[16]` | little | spec | the transform at offset 49 |
 
 ## `component_insert_grouped_identity_carrier`
 

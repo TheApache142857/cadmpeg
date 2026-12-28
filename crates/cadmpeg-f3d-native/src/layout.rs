@@ -878,6 +878,22 @@ pub(crate) mod move_transform_frame_293 {
     pub(crate) const FORM: usize = 83;
 }
 
+/// Byte offsets for the `component_insert_unflagged_scope_381_prefix` record.
+///
+/// Spec §3.1. Record length 177 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header.
+/// ```
+pub(crate) mod component_insert_unflagged_scope_381_prefix {
+    /// Offset of `relation_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const RELATION_REFERENCE: usize = 37;
+    /// Offset of `presence` (`u8`). Spec §3.1.
+    pub(crate) const PRESENCE: usize = 48;
+    /// Offset of `transform` (`f64[16]`, little-endian). Spec §3.1.
+    pub(crate) const TRANSFORM: usize = 49;
+}
+
 /// Byte offsets for the `canvas_geometry_prefix` record.
 ///
 /// Spec §3.1. Record length 217 B.
