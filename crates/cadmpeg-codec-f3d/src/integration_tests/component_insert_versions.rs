@@ -69,7 +69,8 @@ fn paired_frame_rejected(
     });
     findings.iter().any(|finding| {
         finding.entity.as_deref() == Some(scope_id.as_str())
-            && finding.message == "Fusion Design parameter scope has an invalid paired frame"
+            && finding.check == cadmpeg_ir::report::check::Check::NativeLinks
+            && finding.rule == cadmpeg_ir::rule_name!("f3d/validate.native-constant")
     })
 }
 
