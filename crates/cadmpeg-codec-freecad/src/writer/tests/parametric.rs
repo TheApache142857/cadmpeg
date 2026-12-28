@@ -1254,11 +1254,9 @@ fn an_unplaced_external_document_does_not_change_the_written_history() {
             assert_eq!(xml_text(&encoded(&ir)), xml_text(&encoded(&base)));
             let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
             assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
-            let named = losses_of(plan.report(), "writer.record-omitted")
-                .iter()
-                .filter(|message| message.contains(source.id.as_str()))
-                .count();
-            assert_eq!(named, 1);
+            let without = FcstdCodec.plan(EncodeInput::new(&base, None)).unwrap();
+            let omitted = |report| losses_of(report, "writer.record-omitted").len();
+            assert_eq!(omitted(plan.report()), omitted(without.report()) + 1);
         }
     }
 }
