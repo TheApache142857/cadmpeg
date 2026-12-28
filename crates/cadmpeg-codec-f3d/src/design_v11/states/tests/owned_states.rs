@@ -15,6 +15,9 @@ use cadmpeg_f3d_native::records::feature::component_item::DesignComponentItem;
 use cadmpeg_f3d_native::records::feature::derived_base::{
     DesignDerivedBaseRun, DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
 };
+use cadmpeg_f3d_native::records::feature::new_component::{
+    DesignNewComponent, DesignNewComponentRow,
+};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::Located;
 
@@ -918,4 +921,33 @@ fn a_suppressed_item_takes_no_state_of_the_components_it_creates() {
     };
     assert_eq!(entry(false), (false, owned(&[part(2, 9, 7)])));
     assert_eq!(entry(true), (true, Kind::Tailless));
+}
+
+/// A `.f3z` bundle keeps the groups without rows until the states are read.
+#[test]
+fn only_a_new_component_group_with_rows_can_move_components() {
+    let group = |record_index: u32, rows: Vec<DesignNewComponentRow>| DesignNewComponent {
+        id: format!("{STREAM}:design-new-component#{record_index}"),
+        byte_offset: 100,
+        record_index,
+        rows,
+        step_record_index: 21,
+        step_byte_offset: 200,
+        occurrence_record_index: 22,
+        no_result: false,
+        rolled_back: false,
+    };
+    let row = DesignNewComponentRow {
+        locator_record_index: 60,
+        matrix: None,
+    };
+    let records = super::super::Records {
+        design_new_components: vec![group(11, Vec::new()), group(12, vec![row])],
+        ..Default::default()
+    };
+    let bindings = HashMap::new();
+    for items in [Items::stateless(&records), Items::new(&records, &bindings)] {
+        let can_move = [11, 12].map(|record| items.can_move(STREAM, record));
+        assert_eq!(can_move, [false, true]);
+    }
 }
