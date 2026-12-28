@@ -1432,12 +1432,12 @@ pub(crate) fn placement_source_matches(reference: &XrefReference) -> Result<bool
                 }),
         );
     }
-    if let Some((role, _, transform)) = legacy_occurrence_placement(&source.frame_bytes) {
+    if let Some((role, transform)) = legacy_occurrence_placement(&source.frame_bytes) {
         return Ok(source.occurrence_guid.is_none()
             && source.owner.is_none()
             && role.eq_str(reference.neutron_role.as_str())
             && View::u64_le_at(&source.frame_bytes, 7) == Some(source.carrier_record_index)
-            && pose_rows(reference.transform) == pose_rows(transform.map(|(_, matrix)| matrix)));
+            && pose_rows(reference.transform) == pose_rows(transform));
     }
     let Some(guid) = source.occurrence_guid.as_ref() else {
         return Ok(source.frame_bytes.is_empty());
