@@ -356,7 +356,7 @@ name = "class_tag_length"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "The member starts with `u32 3`"
+anchor = "member starts with `u32 3`"
 
 [[record.field]]
 name = "class_tag"
@@ -52773,6 +52773,26 @@ offset = 37
 type = "u32"
 source = "spec"
 anchor = "The LP-UTF16 display name follows, empty for the default name"
+
+[[record]]
+name = "sketch_listed_geometry_member"
+kind = "byte"
+section = "3.1"
+anchor = "The version `3` member has the same fields through the visibility flag"
+size = 40
+note = "Offsets are relative to the Geometry member's paired header, for an eleven-byte owner reference; the 51-byte form moves every offset after it by 40 bytes. The display-name code units follow."
+
+[[record.gap]]
+offset = 0
+size = 36
+note = "The fields of the prefix `sketch_container_visibility_member_prefix` through its visibility flag."
+
+[[record.field]]
+name = "display_name_length"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "the LP-UTF16 sketch display name follows the visibility flag directly"
 
 [[record]]
 name = "sketch_item_geometry_member_run_head"

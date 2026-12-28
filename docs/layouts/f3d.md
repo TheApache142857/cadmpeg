@@ -15796,6 +15796,20 @@ Unstated regions:
 
 - `0..36` (36 B): The prefix `sketch_container_visibility_member_prefix`.
 
+## `sketch_listed_geometry_member`
+
+Spec §3.1 · layout: byte offsets · size: 40 B
+
+Offsets are relative to the Geometry member's paired header, for an eleven-byte owner reference; the 51-byte form moves every offset after it by 40 bytes. The display-name code units follow.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 36 | 4 | `display_name_length` | `u32` | little | spec | the LP-UTF16 sketch display name follows the visibility flag directly |
+
+Unstated regions:
+
+- `0..36` (36 B): The fields of the prefix `sketch_container_visibility_member_prefix` through its visibility flag.
+
 ## `sketch_item_geometry_member_run_head`
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 5 B
