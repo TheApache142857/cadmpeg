@@ -56,8 +56,11 @@ fn push_placement(bytes: &mut Vec<u8>, matrix: Option<[[f64; 4]; 4]>) {
     }
 }
 
+/// The members of version 11 without the placement at the insertion.
+pub(crate) const ATTRIBUTED: u32 = 0;
+
 /// The occurrence placement `record` with the members of version `base` of its
-/// base type (f3d.md, Component Insert).
+/// base type (f3d.md, Component Insert), or of [`ATTRIBUTED`].
 pub(crate) fn insert_carrier(
     record: u32,
     base: u32,
@@ -73,7 +76,7 @@ pub(crate) fn insert_carrier(
     bytes.extend(target.bytes());
     bytes.extend_from_slice(&11_u32.to_le_bytes());
     bytes.push(0);
-    if base == 11 {
+    if matches!(base, 11 | ATTRIBUTED) {
         bytes.extend_from_slice(&[1, 0]);
     }
     bytes.extend_from_slice(&2_u32.to_le_bytes());
@@ -83,7 +86,7 @@ pub(crate) fn insert_carrier(
     for guid in [CARRIER_GUID, OCCURRENCE_KEY] {
         bytes.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(guid).unwrap());
     }
-    if base == 11 {
+    if matches!(base, 11 | ATTRIBUTED) {
         bytes.push(1);
         bytes.extend_from_slice(&17_u64.to_le_bytes());
         bytes.extend_from_slice(&[0, 1]);

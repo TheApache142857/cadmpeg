@@ -74,32 +74,34 @@ A `Component Insert` scope has type GUID `428B5C6E-8F2C-42D7-83B7-2C09BD91F83E` 
 | LP-UTF16 null GUID `00000000-0000-0000-0000-000000000000`, three zero bytes | all |
 | reference table of the parameter-scope framing, with the same relation reference | all |
 
-A placement is a flag byte. Flag `1` is the identity and has no matrix. Flag `0` precedes a row-major rigid transform of 16 little-endian f64 values, with translation in centimetres. The matrix of the scope therefore ends 79 bytes before the reference count. The members of the scope tail do not change the insert.
+A placement is a flag byte. Flag `1` is the identity and has no matrix. Flag `0` precedes a row-major rigid transform of 16 little-endian f64 values, with translation in centimetres. The matrix of the scope therefore ends 79 bytes before the reference count.
 
 The relation is an occurrence relation, which this section gives for `RemoveInstance`. Its first reference names an occurrence placement of type `CE2913AA-CFE0-4F04-9102-24424ED3BCFA`, the carrier, and its last reference names the scope. The version of the base type `D4CBC599-0FFB-4D32-BF14-A7F0AFA25013` selects the members of the carrier. In stored order, the carrier has:
 
 | Member | Version of the base type |
 | --- | --- |
 | indexed header, u32 `0`, LP-ASCII name | all |
-| flag byte; with flag `1`, u32 path count, then for each element a target reference or `u8 0`, and a u32 discriminator | all |
+| flag byte; with flag `1`, u32 path count, then for each element a reference or `u8 0`, and a u32 discriminator; the last element is a target reference or `u8 0` | all |
 | property block | all |
 | two flag bytes | 11 |
 | u32 ordinal, not zero | all |
-| placement at the insertion | 11 |
+| placement at the insertion | 11, not in every record |
 | LP-UTF16 carrier GUID, LP-UTF16 occurrence key | all |
 | cross-segment reference | 11 |
 | `u8 0` | 6 and 11 |
-| target reference, equal to the last path element | all |
+| target reference to the source of the last path element | all |
 | current placement | all |
 | u32 `0`, LP-UTF16 occurrence role, `u8 0`, local reference to the owner | all |
 
 A target reference names the root Component of the source design, type `E03784ED-5E19-4E14-B9F2-3B07017018CD`. It is a cross-document reference, whose link name equals the occurrence role, or a source-occurrence reference: `u8 1`, u64 target, `u8 1`, u64 source occurrence identity, `u8 0`, LP-ASCII type GUID, `u8 0`. The source occurrence identity and the occurrence identity of the scope are separate identity domains. The role selects the external-reference entry. An XREF target is an external design reference; absence of an XREF match does not state that the insertion is an independent copy.
 
-`corpus/f3d/component_insert_moved_by_joint.f3z` stores scope version 3 with base version 11. The decoder reads scope versions 1 and 2 and base versions 5 and 6 by the tables above by assumption. For another version, or without a type row, it reads the scope when exactly one of the two scope forms ends at the reference table, and the carrier when exactly one member list ends at the next indexed header. These lists are the three of the table and one with a single flag byte before the ordinal and the `u8 0`. The decoder charges `feature.component-insert-frame-form-assumed` for each scope that does not have version 3 and base version 11 (DR-4360).
+`corpus/f3d/component_insert_moved_by_joint.f3z` stores scope version 3 with base version 11, a plain relation reference, source-occurrence target references, the placement at the insertion, and 88 bytes from the feature ordinal of the scope to its paired header. The decoder first reads the scope and the carrier by the tables above. When a record does not end where these members end, or its version has no row, the decoder reads it by the one other form that fits. The other forms of the scope are the one with the other count of zero words and the 381-byte frame below. The other member lists of the carrier are the lists of the other versions, the list of version 11 without the placement at the insertion, and a list with one flag byte before the ordinal and the `u8 0`. The decoder charges `feature.component-insert-frame-form-assumed` for each scope that it reads and that differs from the corpus document in one of these properties (DR-4360).
 
-The scope placement is the insertion frame. The carrier placement is the current placement of the occurrence. The two are equal until a joint or a move places the occurrence. A scope matrix that differs from the carrier placement stays the insertion frame, and the carrier placement keeps precedence for the occurrence. An insertion that joins no external reference stands at the carrier placement in the same way. In `corpus/f3d/component_insert_moved_by_joint.f3z`, the scope matrix is the 5 mm drag of the insertion, the carrier matrix is the pose that the joint gives, and the screws of the inserted plate seat on its holes only at the carrier pose.
+Two cross-document target references of one carrier name the same source when their type, asset GUID, version and link name are equal. Their target numbers can differ.
 
-A 381-byte `Component Insert` frame stores no flag byte before its matrix: nine zero bytes follow its primary header, then `01 00 00 00 00`, the occurrence identity u64 at offset 25, four zero bytes, the marked relation reference at offset 37, `u8 1` at offset 48, and the transform at offset 49. Its carrier stores the role as an LP-UTF16 GUID, two zero bytes and an equal matrix. A class-`288` carrier stores the role GUID before the reference to the source asset and an equal matrix after it.
+The scope placement is the insertion frame. The carrier placement is the current placement of the occurrence. The two are equal until a joint or a move places the occurrence. A scope matrix that differs from the carrier placement stays the insertion frame, and the carrier placement keeps precedence for the occurrence. An insertion that joins no external reference stands at the carrier placement in the same way. When the scope stores a matrix and the carrier stores the identity, the decoder places the insertion at the identity and charges `assembly.component-insert-current-pose-assumed`. In `corpus/f3d/component_insert_moved_by_joint.f3z`, the scope matrix is the 5 mm drag of the insertion, the carrier matrix is the pose that the joint gives, and the screws of the inserted plate seat on its holes only at the carrier pose.
+
+A 381-byte `Component Insert` frame stores no flag byte before its matrix: nine zero bytes follow its primary header, then `01 00 00 00 00`, the occurrence identity u64 at offset 25, four zero bytes, the marked relation reference at offset 37, `u8 1` at offset 48, and the transform at offset 49. Its carrier has one of the member lists above, or it stores the role as an LP-UTF16 GUID, two zero bytes and an equal matrix. A class-`288` carrier stores the role GUID before the reference to the source asset and an equal matrix after it.
 
 Component Insert frame lengths count the stored feature-family name `Component Insert`. A stored name of `L` UTF-16 code units adds `2 * (L - 16)` bytes to the frame length.
 

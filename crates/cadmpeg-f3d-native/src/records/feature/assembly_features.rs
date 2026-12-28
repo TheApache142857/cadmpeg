@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component insert, derived instance, occurrence and copy-paste component features.
 
+use crate::layout::component_insert_unflagged_scope_381_prefix as unflagged;
 use crate::layout::local_component_occurrence_empty_attributes_prefix as empty_prefix;
 use crate::layout::local_component_occurrence_empty_attributes_sourced_prefix as empty_sourced_prefix;
 use crate::layout::local_component_occurrence_leading_flag_body as leading_body;
@@ -20,7 +21,6 @@ pub const OCCURRENCE_PLACEMENT_TYPE_GUID: &str = "CE2913AA-CFE0-4F04-9102-24424E
 pub const DERIVED_INSTANCE_RELATION_TYPE_GUID: &str = "2D6E13A1-BBEF-4FB3-9277-00D99F634136";
 /// Length of the `Component Insert` frame whose matrix has no identity flag.
 pub const UNFLAGGED_INSERT_FRAME_LENGTH: u64 = 381;
-pub const UNFLAGGED_INSERT_TRANSFORM: usize = 49;
 
 /// Where a `Component Insert` scope stores its matrix: before the null GUID
 /// and the three zero bytes that end its prologue.
@@ -31,7 +31,7 @@ pub fn component_insert_matrix_offset(scope: &super::scope::DesignParameterScope
     if scope.canonical_name_frame_length() == Some(UNFLAGGED_INSERT_FRAME_LENGTH) {
         return scope
             .byte_offset()
-            .checked_add(u64_from_index(UNFLAGGED_INSERT_TRANSFORM));
+            .checked_add(u64_from_index(unflagged::TRANSFORM));
     }
     scope
         .reference_count_offset()
@@ -234,7 +234,8 @@ struct DesignComponentInsertConstructionWire {
         deserialize_with = "deserialize_current_transform"
     )]
     current_transform: Option<SketchPlacementMatrix>,
-    /// Byte offset of the first scalar of `current_transform`.
+    /// Byte offset of the first scalar of `current_transform`, or of the
+    /// identity flag that states it.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

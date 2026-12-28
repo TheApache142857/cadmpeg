@@ -6,8 +6,8 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::test_support::component_insert_frames::{
-    fixture, insert_carrier, push_scope, read, Form, TargetForm, CARRIER, IDENTITY, MATRIX_FORM,
-    MOVED, OCCURRENCE_KEY, RELATION, ROLE, SCOPE, TRANSFORM,
+    fixture, insert_carrier, push_scope, read, Form, TargetForm, ATTRIBUTED, CARRIER, IDENTITY,
+    MATRIX_FORM, MOVED, OCCURRENCE_KEY, RELATION, ROLE, SCOPE, TRANSFORM,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
@@ -27,7 +27,7 @@ fn form(scope_version: u32, typed: bool, marked: bool, matrix: Option<[[f64; 4];
         marked,
         typed,
         matrix,
-        tail: if typed { 196 } else { 87 },
+        tail: if typed { 196 } else { 88 },
     }
 }
 
@@ -124,24 +124,110 @@ fn the_type_versions_select_the_members_of_an_insert() {
 }
 
 #[test]
-fn an_insert_does_not_read_with_the_members_of_another_version() {
-    for (scope_version, base, target, typed) in GENERATIONS {
-        let carrier = insert_carrier(CARRIER, base, target, ROLE, Some(TRANSFORM));
-        let (bytes, scope, _) =
-            fixture(&carrier, form(scope_version, typed, true, Some(TRANSFORM)));
-        for other in [5, 6, 11].into_iter().filter(|other| *other != base) {
-            let (reading, _) = read(&bytes, &scope, (Some(scope_version), Some(other)));
-            assert!(reading.construction.is_none(), "base {base} as {other}");
-            assert_eq!(
-                reading.placement.unwrap().carrier_record_index,
-                Some(CARRIER)
-            );
+fn an_insert_with_the_members_of_another_version_reads_and_is_assumed() {
+    let attributed =
+        [TargetForm::Occurrence, TargetForm::Document].map(|target| (3, ATTRIBUTED, target, false));
+    for (scope_version, base, target, typed) in GENERATIONS.into_iter().chain(attributed) {
+        for matrix in [None, Some(TRANSFORM)] {
+            let carrier = insert_carrier(CARRIER, base, target, ROLE, matrix);
+            let (bytes, scope, _) = fixture(&carrier, form(scope_version, typed, true, matrix));
+            let stated = read(&bytes, &scope, (Some(scope_version), Some(base))).0;
+            assert!(stated.construction.is_some());
+            for versions in [
+                (scope_version, 5),
+                (scope_version, 6),
+                (scope_version, 11),
+                (1, base),
+                (2, base),
+                (3, base),
+                (9, 9),
+            ] {
+                let (reading, assumed) = read(&bytes, &scope, (Some(versions.0), Some(versions.1)));
+                assert_eq!(reading.construction, stated.construction, "{versions:?}");
+                assert_eq!(
+                    assumed,
+                    versions != (3, 11) || base != 11,
+                    "{scope_version} and {base} as {versions:?}"
+                );
+            }
         }
-        let other = if scope_version == 1 { 2 } else { 1 };
-        let (reading, assumed) = read(&bytes, &scope, (Some(other), Some(base)));
-        assert!(reading.construction.is_none() && reading.placement.is_none());
-        assert!(!assumed);
     }
+}
+
+#[test]
+fn a_form_that_differs_from_the_corpus_document_is_assumed() {
+    let versions = (Some(3), Some(11));
+    let corpus = |target| insert_carrier(CARRIER, 11, target, ROLE, Some(TRANSFORM));
+    let is_assumed = |carrier: &[u8], form: Form| {
+        let (bytes, scope, _) = fixture(carrier, form);
+        let (reading, assumed) = read(&bytes, &scope, versions);
+        assert!(reading.construction.is_some());
+        assumed
+    };
+    let occurrence = corpus(TargetForm::Occurrence);
+    assert!(!is_assumed(&occurrence, MATRIX_FORM));
+    assert!(is_assumed(&corpus(TargetForm::Document), MATRIX_FORM));
+    for tail in [76, 77, 78, 87] {
+        assert!(is_assumed(
+            &occurrence,
+            Form {
+                tail,
+                ..MATRIX_FORM
+            }
+        ));
+    }
+    assert!(is_assumed(
+        &occurrence,
+        Form {
+            typed: true,
+            ..MATRIX_FORM
+        }
+    ));
+}
+
+#[test]
+fn an_unreadable_occurrence_placement_leaves_the_insert_at_its_own_frame() {
+    let mut carrier = insert_carrier(CARRIER, 11, TargetForm::Occurrence, ROLE, None);
+    let owner_marker = carrier.len() - 11;
+    carrier[owner_marker] = 0;
+    let (bytes, scope, _) = fixture(&carrier, MATRIX_FORM);
+    let (reading, assumed) = read(&bytes, &scope, (Some(3), Some(11)));
+    assert!(reading.construction.is_none() && !assumed);
+    let placement = reading.placement.unwrap();
+    assert_eq!(placement.carrier_record_index, Some(CARRIER));
+    assert_eq!(placement.transform().rows(), TRANSFORM);
+}
+
+#[test]
+fn the_target_numbers_of_one_source_document_can_differ() {
+    let carrier = insert_carrier(CARRIER, 11, TargetForm::Document, ROLE, Some(TRANSFORM));
+    let target = 159_u64.to_le_bytes();
+    let first = carrier
+        .windows(target.len())
+        .position(|window| window == target)
+        .unwrap();
+    let mut other = carrier.clone();
+    other[first] += 1;
+    for carrier in [carrier, other] {
+        let (bytes, scope, _) = fixture(&carrier, MATRIX_FORM);
+        let (reading, assumed) = read(&bytes, &scope, (Some(3), Some(11)));
+        assert_eq!(reading.construction.unwrap().neutron_role, ROLE);
+        assert!(assumed);
+    }
+}
+
+#[test]
+fn a_path_element_before_the_last_can_be_another_reference() {
+    let carrier = insert_carrier(CARRIER, 11, TargetForm::Occurrence, ROLE, Some(TRANSFORM));
+    let count_at = 11 + 8 + 1;
+    let mut nested = carrier.clone();
+    nested[count_at] = 2;
+    let mut element = crate::test_support::local_reference(77);
+    element.extend_from_slice(&5_u32.to_le_bytes());
+    nested.splice(count_at + 4..count_at + 4, element);
+    let (bytes, scope, _) = fixture(&nested, MATRIX_FORM);
+    let reading = read(&bytes, &scope, (Some(3), Some(11))).0;
+    assert_eq!(reading.construction.unwrap().neutron_role, ROLE);
 }
 
 #[test]
@@ -164,7 +250,11 @@ fn a_moved_occurrence_keeps_the_insertion_frame_and_the_current_matrix() {
             assert_eq!(construction.carrier_transform_offset(), None);
             assert_eq!(
                 construction.current.map(|matrix| matrix.value.rows()),
-                current
+                Some(current.unwrap_or(crate::xref::IDENTITY_ROWS))
+            );
+            assert_eq!(
+                construction.current_transform().rows(),
+                current.unwrap_or(crate::xref::IDENTITY_ROWS)
             );
             assert!(construction.carrier_moved());
             let wire = cadmpeg_core::serde_erase::json::to_value(&construction).unwrap();
@@ -296,7 +386,9 @@ fn a_frame_without_an_identity_flag_reads_its_matrix_at_offset_49() {
     let (scope, scope_at) = push_scope(&mut bytes, *b"388", &prologue, &reference, tail);
     assert_eq!(scope.record_index, SCOPE);
     assert_eq!(scope.canonical_name_frame_length(), Some(381));
-    let construction = read(&bytes, &scope, (None, None)).0.construction.unwrap();
+    let (reading, assumed) = read(&bytes, &scope, (Some(3), Some(11)));
+    assert!(assumed);
+    let construction = reading.construction.unwrap();
     assert_eq!(
         construction.transform_offset(),
         Some(u64_from_index(scope_at + 49))

@@ -1232,8 +1232,7 @@ pub(super) fn validate_parameter_scopes(
                 let relation =
                     records_by_index.get(&(native_stream, construction.relation_record_index));
                 let role_at = construction.neutron_role_offset;
-                let role_leads_matrix = scope.canonical_name_frame_length()
-                    == Some(cadmpeg_f3d_native::records::feature::assembly_features::UNFLAGGED_INSERT_FRAME_LENGTH);
+                let role_leads_matrix = construction.occurrence_key.is_none();
                 let frame_matches_transform =
                     construction.placement.as_ref().is_none_or(|matrix| {
                         insert_matrix_at == Some(matrix.scope.offset)

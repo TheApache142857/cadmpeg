@@ -8,16 +8,42 @@ use cadmpeg_f3d_native::bytes::{
     lp_ascii_strict, lp_utf16_bounded_view, take_reference, Reference, Utf16Controls,
 };
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
-use super::{same_external_target, take_legacy_occurrence_reference, LegacyOccurrenceTarget};
+use super::{same_external_document, take_legacy_occurrence_reference, LegacyOccurrenceTarget};
 
 /// Base type of an occurrence placement. Its version selects the members.
 pub(crate) const OCCURRENCE_BASE_TYPE_GUID: &str = "D4CBC599-0FFB-4D32-BF14-A7F0AFA25013";
-/// Base type version whose members a document of the corpus shows.
-pub(crate) const QUALIFIED_BASE_VERSION: u32 = 11;
+
+/// The versions of the occurrence base type with a stated member list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OccurrenceBaseVersion {
+    V5,
+    V6,
+    V11,
+}
+
+impl OccurrenceBaseVersion {
+    pub(crate) fn of(version: u32) -> Option<Self> {
+        match version {
+            5 => Some(Self::V5),
+            6 => Some(Self::V6),
+            11 => Some(Self::V11),
+            _ => None,
+        }
+    }
+
+    fn members(self) -> Members {
+        match self {
+            Self::V5 => Members::Bare,
+            Self::V6 => Members::Separated,
+            Self::V11 => Members::Qualified,
+        }
+    }
+}
 
 const PATH_ELEMENTS_MAX: usize = 256;
 const ROLE_UNITS_MAX: usize = 256;
@@ -25,34 +51,37 @@ const ROLE_UNITS_MAX: usize = 256;
 /// The members that a version of the base type adds to an occurrence placement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Members {
-    /// Version 5: none.
+    /// None.
     Bare,
-    /// Version 6: a zero byte before the repeated target.
+    /// A zero byte before the repeated target.
     Separated,
-    /// One flag before the ordinal, and the zero byte. No type version is known
-    /// to have this form.
+    /// One flag before the ordinal, and the zero byte.
     Flagged,
-    /// Version 11: two flags, the placement at the insertion, a metadata
-    /// reference, and the zero byte.
+    /// Two flags, a metadata reference, and the zero byte.
+    Attributed,
+    /// The members of `Attributed`, and the placement at the insertion.
     Qualified,
 }
 
 impl Members {
-    fn of(version: Option<u32>) -> &'static [Self] {
-        match version {
-            Some(5) => &[Self::Bare],
-            Some(6) => &[Self::Separated],
-            Some(QUALIFIED_BASE_VERSION) => &[Self::Qualified],
-            _ => &[Self::Bare, Self::Separated, Self::Flagged, Self::Qualified],
-        }
-    }
+    const ALL: [Self; 5] = [
+        Self::Bare,
+        Self::Separated,
+        Self::Flagged,
+        Self::Attributed,
+        Self::Qualified,
+    ];
 
     fn flags(self) -> usize {
         match self {
             Self::Bare | Self::Separated => 0,
             Self::Flagged => 1,
-            Self::Qualified => 2,
+            Self::Attributed | Self::Qualified => 2,
         }
+    }
+
+    fn names_metadata(self) -> bool {
+        matches!(self, Self::Attributed | Self::Qualified)
     }
 }
 
@@ -61,24 +90,36 @@ pub(crate) struct InsertCarrier {
     pub(crate) role: String,
     pub(crate) role_offset: usize,
     pub(crate) occurrence_key: Located<DesignRelaxedGuidText>,
-    /// The current placement; absent for the identity.
-    pub(crate) matrix: Option<Located<SketchPlacementMatrix>>,
+    pub(crate) placement: Placement,
+    /// Whether a document of the corpus shows this form for this version of
+    /// the base type.
+    pub(crate) is_proven: bool,
 }
 
 /// The occurrence placement `record_index` at `at`, up to the next indexed
-/// header, by the members of `base_version`. An unknown version needs one
-/// member list that fits.
+/// header, by the members of `version`, else by the one other member list that
+/// fits.
 pub(crate) fn insert_carrier(
     bytes: &[u8],
     at: usize,
     record_index: u64,
-    base_version: Option<u32>,
+    version: Option<OccurrenceBaseVersion>,
 ) -> Option<InsertCarrier> {
-    let mut readings = Members::of(base_version)
-        .iter()
-        .filter_map(|members| read(bytes, at, record_index, *members));
-    let carrier = readings.next()?;
-    readings.next().is_none().then_some(carrier)
+    let stated = version.map(OccurrenceBaseVersion::members);
+    let read = |members| read(bytes, at, record_index, members);
+    if let Some(carrier) = stated.and_then(read) {
+        let is_proven = carrier.is_proven && version == Some(OccurrenceBaseVersion::V11);
+        return Some(InsertCarrier {
+            is_proven,
+            ..carrier
+        });
+    }
+    let others = Members::ALL.into_iter().filter(|it| Some(*it) != stated);
+    let carrier = sole(others.filter_map(read))?;
+    Some(InsertCarrier {
+        is_proven: false,
+        ..carrier
+    })
 }
 
 enum Target<'a> {
@@ -92,7 +133,7 @@ impl Target<'_> {
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Occurrence(left), Self::Occurrence(right)) => left.names_same(right),
-            (Self::Document(left), Self::Document(right)) => same_external_target(left, right),
+            (Self::Document(left), Self::Document(right)) => same_external_document(left, right),
             _ => false,
         }
     }
@@ -113,12 +154,12 @@ fn target<'a>(bytes: &'a [u8], at: &mut usize) -> Option<Target<'a>> {
         *at = end;
         return Some(Target::Occurrence(occurrence));
     }
-    match take_reference(bytes, at)? {
-        reference @ Reference::CrossDocument { .. } => {
-            Some(Target::Document(reference.into_owned()))
-        }
-        _ => None,
-    }
+    let mut end = *at;
+    let reference = take_reference(bytes, &mut end)?;
+    matches!(reference, Reference::CrossDocument { .. }).then(|| {
+        *at = end;
+        Target::Document(reference.into_owned())
+    })
 }
 
 fn flag(bytes: &[u8], at: &mut usize) -> Option<bool> {
@@ -138,23 +179,37 @@ fn word(bytes: &[u8], at: &mut usize) -> Option<u32> {
 }
 
 /// An identity flag, and the matrix that follows a clear one.
+#[derive(Clone, Copy)]
 pub(crate) enum Placement {
-    Identity,
+    /// The identity, with the offset of its flag.
+    Identity(u64),
     Matrix(Located<SketchPlacementMatrix>),
 }
 
 impl Placement {
     pub(crate) fn matrix(self) -> Option<Located<SketchPlacementMatrix>> {
         match self {
-            Self::Identity => None,
+            Self::Identity(_) => None,
             Self::Matrix(matrix) => Some(matrix),
+        }
+    }
+
+    /// The matrix, or the identity at the offset of its flag.
+    pub(crate) fn located(self) -> Located<SketchPlacementMatrix> {
+        match self {
+            Self::Identity(offset) => Located {
+                value: SketchPlacementMatrix::IDENTITY,
+                offset,
+            },
+            Self::Matrix(matrix) => matrix,
         }
     }
 }
 
 pub(crate) fn placement(bytes: &[u8], at: &mut usize) -> Option<Placement> {
+    let flag_at = u64_from_index(*at);
     if flag(bytes, at)? {
-        return Some(Placement::Identity);
+        return Some(Placement::Identity(flag_at));
     }
     let offset = *at;
     let value = cadmpeg_f3d_native::bytes::matrix_rows_at(bytes, offset)?
@@ -192,13 +247,17 @@ fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<
         if !(1..=PATH_ELEMENTS_MAX).contains(&count) {
             return None;
         }
-        for _ in 0..count {
-            placed = if bytes.get(*at) == Some(&0) {
+        for element in 1..=count {
+            if bytes.get(*at) == Some(&0) {
                 *at += 1;
-                None
+                placed = None;
+            } else if let Some(target) = target(bytes, at) {
+                placed = Some(target);
+            } else if element < count {
+                take_reference(bytes, at)?;
             } else {
-                Some(target(bytes, at)?)
-            };
+                return None;
+            }
             word(bytes, at)?;
         }
     }
@@ -214,7 +273,7 @@ fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<
     }
     guid(bytes, at)?;
     let occurrence_key = guid(bytes, at)?;
-    if members == Members::Qualified {
+    if members.names_metadata() {
         let Reference::CrossSegment { .. } = take_reference(bytes, at)? else {
             return None;
         };
@@ -226,7 +285,7 @@ fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<
     if !repeated.names_component() || placed.is_some_and(|placed| !placed.same(&repeated)) {
         return None;
     }
-    let matrix = placement(bytes, at)?.matrix();
+    let placement = placement(bytes, at)?;
     if word(bytes, at)? != 0 {
         return None;
     }
@@ -247,6 +306,7 @@ fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<
         role: role.to_string(),
         role_offset,
         occurrence_key,
-        matrix,
+        placement,
+        is_proven: matches!(repeated, Target::Occurrence(_)),
     })
 }

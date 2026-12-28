@@ -31,7 +31,7 @@ use cadmpeg_f3d_native::records::feature::{
 };
 use cadmpeg_f3d_native::records::identity::is_chainable;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
-use cadmpeg_f3d_native::records::sketch_placement::placements_agree;
+use cadmpeg_f3d_native::records::sketch_placement::{placements_agree, SketchPlacementMatrix};
 
 pub(crate) struct LocalComponentSources<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
@@ -2476,11 +2476,10 @@ impl ComponentInserts {
             let id = crate::record_ids::neutral_component_insert_occurrence_id(scope);
             if let Some(construction) = construction {
                 inserts.occurrences.insert(scope.id.clone(), id.clone());
-                if construction.current.is_none()
+                if construction.placement.is_some()
                     && construction
-                        .placement
-                        .as_ref()
-                        .is_some_and(|placement| placement.carrier_offset.is_none())
+                        .current
+                        .is_some_and(|current| current.value == SketchPlacementMatrix::IDENTITY)
                 {
                     inserts.moved.push(&scope.id);
                 }
@@ -2501,14 +2500,9 @@ impl ComponentInserts {
             });
             if construction.is_none() {
                 inserts.assumed_containers.push(&scope.id);
-                if matches!(
-                    scope.canonical_name_frame_length(),
-                    Some(256 | 257 | 261 | 267 | 271 | 275 | 385 | 389 | 399)
-                ) {
-                    inserts.frame_assumptions.push(F3dLossCode::ComponentInsertLegacyFrameAssumed.note(format!(
-                        "{} uses its legacy scope-local insertion frame as its unresolved occurrence frame, with the current pose assumed equal to the insertion frame (DR-792).", scope.id
-                    )));
-                }
+                inserts.frame_assumptions.push(F3dLossCode::ComponentInsertLegacyFrameAssumed.note(format!(
+                    "{} uses its scope-local insertion frame as its unresolved occurrence frame, with the current pose assumed equal to the insertion frame (DR-792).", scope.id
+                )));
             }
         }
         inserts
@@ -2587,7 +2581,7 @@ impl ComponentInserts {
         if !self.moved.is_empty() {
             losses.push(F3dLossCode::ComponentInsertCurrentPoseAssumed.note_records(
                 &self.moved,
-                "unresolved Component Insert occurrence(s) stand at the insertion frame of their scope: their carrier does not repeat that matrix, so the current placement can be another one.",
+                "unresolved Component Insert occurrence(s) stand at the identity: their scope stores a matrix and their carrier stores the identity, which is assumed to be the current placement.",
             ));
         }
         if !self.unordered.is_empty() {

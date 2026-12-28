@@ -2072,28 +2072,37 @@ fn same_external_target(
     left: &Reference<String, String>,
     right: &Reference<String, String>,
 ) -> bool {
+    let entity = |reference: &Reference<String, String>| match reference {
+        Reference::CrossDocument {
+            target, segment, ..
+        } => Some((*target, *segment)),
+        _ => None,
+    };
+    entity(left) == entity(right) && same_external_document(left, right)
+}
+
+/// Whether two cross-document references name the same type, document and
+/// role. They can state other entities of it.
+fn same_external_document(
+    left: &Reference<String, String>,
+    right: &Reference<String, String>,
+) -> bool {
     match (left, right) {
         (
             Reference::CrossDocument {
-                target: a,
-                segment: sa,
                 asset_guid: aa,
                 link_name: ra,
                 version: va,
                 ..
             },
             Reference::CrossDocument {
-                target: b,
-                segment: sb,
                 asset_guid: ab,
                 link_name: rb,
                 version: vb,
                 ..
             },
         ) => {
-            a == b
-                && sa == sb
-                && aa.eq_ignore_ascii_case(ab)
+            aa.eq_ignore_ascii_case(ab)
                 && left
                     .document_type()
                     .zip(right.document_type())

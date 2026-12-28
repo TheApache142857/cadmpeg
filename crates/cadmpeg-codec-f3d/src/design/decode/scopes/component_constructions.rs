@@ -29,11 +29,36 @@ use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::layout::component_insert_unflagged_scope_381_prefix as unflagged;
 use crate::loss::F3dLossCode;
-use crate::xref::insert_carrier::{insert_carrier, QUALIFIED_BASE_VERSION};
+use crate::xref::insert_carrier::{insert_carrier, OccurrenceBaseVersion};
 
-/// Scope type version whose members a document of the corpus shows.
-const QUALIFIED_INSERT_VERSION: u32 = 3;
+/// The type versions of a `Component Insert` with a stated member list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InsertVersion {
+    V1,
+    V2,
+    V3,
+}
+
+impl InsertVersion {
+    fn of(version: u32) -> Option<Self> {
+        match version {
+            1 => Some(Self::V1),
+            2 => Some(Self::V2),
+            3 => Some(Self::V3),
+            _ => None,
+        }
+    }
+
+    fn has_leading_word(self) -> bool {
+        self != Self::V1
+    }
+}
+
+/// Length from the feature ordinal to the paired header in the frame that a
+/// document of the corpus stores.
+const PROVEN_TAIL_LEN: u64 = 88;
 
 /// The type versions that select the members of a `Component Insert` and of
 /// the occurrence placement that it names.
@@ -63,28 +88,34 @@ pub(crate) fn component_insert(
     {
         return reading;
     }
-    let Some(prologue) = insert_prologue(bytes, scope, versions.scope) else {
-        reading.construction = unflagged_insert_construction(bytes, records, scope);
+    let prologue = insert_prologue(bytes, scope, versions.scope.and_then(InsertVersion::of));
+    let Some(prologue) = prologue else {
         return reading;
     };
-    reading.construction =
-        component_insert_construction(bytes, records, scope, &prologue, versions.occurrence_base);
-    let settled = versions.scope == Some(QUALIFIED_INSERT_VERSION)
-        && (reading.construction.is_none()
-            || versions.occurrence_base == Some(QUALIFIED_BASE_VERSION));
-    if reading.construction.is_none() {
+    let base = versions.occurrence_base.and_then(OccurrenceBaseVersion::of);
+    let has_proven_tail = scope
+        .paired_byte_offset()
+        .checked_sub(scope.feature_ordinal_offset())
+        == Some(PROVEN_TAIL_LEN);
+    let mut is_proven = prologue.is_proven && has_proven_tail;
+    if let Some((construction, is_carrier_proven)) =
+        component_insert_construction(bytes, records, scope, &prologue, base)
+    {
+        is_proven &= is_carrier_proven;
+        reading.construction = Some(construction);
+    } else {
         reading.placement = Some(assembly_features::DesignComponentInsertPlacement {
             occurrence_identity: prologue.occurrence_identity,
             matrix: prologue.matrix,
             carrier_record_index: unresolved_component_insert_carrier(bytes, records, scope),
         });
     }
-    if !settled {
+    if !is_proven {
         let version = |value: Option<u32>| {
             value.map_or_else(|| "unknown".to_owned(), |value| value.to_string())
         };
         losses.push(F3dLossCode::FeatureComponentInsertFrameFormAssumed.note(format!(
-            "{}: the Component Insert has type version {} and its occurrence placement has base type version {}; the members of these versions are assumed (DR-4360).",
+            "{}: the Component Insert has type version {} and its occurrence placement has base type version {}; the form of these records is assumed (DR-4360).",
             scope.id,
             version(versions.scope),
             version(versions.occurrence_base),
@@ -96,25 +127,32 @@ pub(crate) fn component_insert(
 struct InsertPrologue {
     occurrence_identity: u64,
     matrix: Option<Located<SketchPlacementMatrix>>,
+    /// Whether a document of the corpus shows this form for this version.
+    is_proven: bool,
 }
 
 /// The members between the header of a `Component Insert` and its reference
-/// table. Without a known version, one of the two forms must fit.
+/// table: the form of `version`, else the one other form that fits.
 fn insert_prologue(
     bytes: &[u8],
     scope: &DesignParameterScope,
-    version: Option<u32>,
+    version: Option<InsertVersion>,
 ) -> Option<InsertPrologue> {
-    let leading_words: &[bool] = match version {
-        Some(1) => &[false],
-        Some(2 | QUALIFIED_INSERT_VERSION) => &[true],
-        _ => &[false, true],
-    };
-    sole(
-        leading_words
-            .iter()
-            .filter_map(|leading_word| read_insert_prologue(bytes, scope, *leading_word)),
-    )
+    let stated = version.map(InsertVersion::has_leading_word);
+    let read = |leading_word| read_insert_prologue(bytes, scope, leading_word);
+    if let Some(prologue) = stated.and_then(read) {
+        return Some(InsertPrologue {
+            is_proven: prologue.is_proven && version == Some(InsertVersion::V3),
+            ..prologue
+        });
+    }
+    let others = [false, true].into_iter().filter(|it| Some(*it) != stated);
+    let prologue =
+        sole(others.filter_map(read)).or_else(|| read_unflagged_prologue(bytes, scope))?;
+    Some(InsertPrologue {
+        is_proven: false,
+        ..prologue
+    })
 }
 
 fn read_insert_prologue(
@@ -147,6 +185,7 @@ fn read_insert_prologue(
     at += 8;
     zero_word(&mut at)?;
     let (target, type_guid) = take_reference(bytes, &mut at)?.into_local()?;
+    let is_proven = type_guid.is_none();
     if target != u64::from(relation_record_index)
         || type_guid.is_some_and(|guid| {
             !guid.eq_ignore_ascii_case(assembly_features::DERIVED_INSTANCE_RELATION_TYPE_GUID)
@@ -161,6 +200,7 @@ fn read_insert_prologue(
     (bytes.get(end..)? == [0; ZEROS_BEFORE_TABLE]).then_some(InsertPrologue {
         occurrence_identity,
         matrix,
+        is_proven,
     })
 }
 
@@ -168,113 +208,130 @@ const ZEROS_BEFORE_TABLE: usize = 3;
 const NULL_COMPONENT_INSERT_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 /// The insertion that `prologue`, the relation and the occurrence placement
-/// state together.
+/// state together, and whether the form of that placement is proven.
 fn component_insert_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     prologue: &InsertPrologue,
-    occurrence_base: Option<u32>,
-) -> Option<DesignComponentInsertConstruction> {
+    occurrence_base: Option<OccurrenceBaseVersion>,
+) -> Option<(DesignComponentInsertConstruction, bool)> {
     let relation = insert_relation(bytes, records, scope)?;
     let carrier_record_index = u32::try_from(relation.step.carrier.0).ok()?;
     let carrier_at = unique_indexed_record_before(records, carrier_record_index, relation.at)?;
-    let carrier = insert_carrier(
+    let relation_record_index = *scope.reference_members().values().next()?;
+    let scope_matrix = |carrier_offset| {
+        prologue
+            .matrix
+            .map(|scope| assembly_features::DesignComponentInsertMatrix {
+                scope,
+                carrier_offset,
+            })
+    };
+    let Some(carrier) = insert_carrier(
         bytes,
         carrier_at,
         u64::from(carrier_record_index),
         occurrence_base,
-    )?;
-    let (repeated, current) = match (prologue.matrix, carrier.matrix) {
+    ) else {
+        let (role, role_offset, matrix_at) = role_led_carrier(
+            bytes,
+            carrier_at,
+            relation.at,
+            carrier_record_index,
+            prologue.matrix?.value,
+        )?;
+        let construction = DesignComponentInsertConstruction {
+            relation_record_index,
+            carrier_record_index,
+            occurrence_identity: Some(prologue.occurrence_identity),
+            neutron_role: role,
+            neutron_role_offset: u64_from_index(role_offset),
+            occurrence_key: None,
+            placement: scope_matrix(Some(u64_from_index(matrix_at))),
+            current: None,
+        };
+        return Some((construction, false));
+    };
+    let (repeated, current) = match (prologue.matrix, carrier.placement.matrix()) {
         (Some(inserted), Some(carried)) if carried.value.agrees_with(inserted.value) => {
             (Some(carried.offset), None)
         }
-        (_, carried) => (None, carried),
+        (None, None) => (None, None),
+        _ => (None, Some(carrier.placement.located())),
     };
-    let placement = prologue
-        .matrix
-        .map(|scope| assembly_features::DesignComponentInsertMatrix {
-            scope,
-            carrier_offset: repeated,
-        });
-    Some(DesignComponentInsertConstruction {
-        relation_record_index: *scope.reference_members().values().next()?,
+    let construction = DesignComponentInsertConstruction {
+        relation_record_index,
         carrier_record_index,
         occurrence_identity: Some(prologue.occurrence_identity),
         neutron_role: carrier.role,
         neutron_role_offset: u64_from_index(carrier.role_offset),
         occurrence_key: Some(carrier.occurrence_key),
-        placement,
+        placement: scope_matrix(repeated),
         current,
-    })
+    };
+    Some((construction, carrier.is_proven))
 }
 
-/// The insertion of a 381-byte frame, which stores its matrix without the
+/// The prologue of a 381-byte frame, which stores its matrix without the
 /// identity flag.
-fn unflagged_insert_construction(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    scope: &DesignParameterScope,
-) -> Option<DesignComponentInsertConstruction> {
+fn read_unflagged_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option<InsertPrologue> {
     if scope.canonical_name_frame_length() != Some(assembly_features::UNFLAGGED_INSERT_FRAME_LENGTH)
     {
         return None;
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let relation_record_index = *scope.reference_members().values().next()?;
-    let mut at = empty_prologue_end(bytes, start)?;
-    let occurrence_identity = View::u64_le_at(bytes, at)?;
-    at += 8;
-    let transform_at = start.checked_add(assembly_features::UNFLAGGED_INSERT_TRANSFORM)?;
-    if View::u32_le_at(bytes, at)? != 0
-        || marked_record_reference(bytes, at + 4)? != relation_record_index
-        || at + 4 + cadmpeg_f3d_native::bytes::PLAIN_LOCAL_REFERENCE_LEN + 1 != transform_at
-        || bytes.get(transform_at - 1) != Some(&1)
+    if empty_prologue_end(bytes, start)? != start + unflagged::OCCURRENCE_IDENTITY
+        || View::u32_le_at(bytes, start + unflagged::ZERO_AFTER_IDENTITY)? != 0
+        || marked_record_reference(bytes, start + unflagged::RELATION_REFERENCE)?
+            != relation_record_index
+        || bytes.get(start + unflagged::PRESENCE) != Some(&1)
     {
         return None;
     }
-    let transform = rigid_transform_at(bytes, transform_at)?;
-    let relation = insert_relation(bytes, records, scope)?;
-    let carrier_record_index = u32::try_from(relation.step.carrier.0).ok()?;
-    let carrier_at = unique_indexed_record_before(records, carrier_record_index, relation.at)?;
+    let transform_at = start + unflagged::TRANSFORM;
+    Some(InsertPrologue {
+        occurrence_identity: View::u64_le_at(bytes, start + unflagged::OCCURRENCE_IDENTITY)?,
+        matrix: Some(Located {
+            value: rigid_transform_at(bytes, transform_at)?,
+            offset: u64_from_index(transform_at),
+        }),
+        is_proven: false,
+    })
+}
+
+/// The role of a carrier that stores it before a matrix equal to `transform`,
+/// with the offsets of both.
+fn role_led_carrier(
+    bytes: &[u8],
+    carrier_at: usize,
+    relation_at: usize,
+    carrier_record_index: u32,
+    transform: SketchPlacementMatrix,
+) -> Option<(String, usize, usize)> {
     let mut placements = Vec::new();
-    for at in carrier_at + 11..relation.at {
+    for at in carrier_at + 11..relation_at {
         let Some(after_role) = relaxed_guid_end(bytes, at) else {
             continue;
         };
-        let carrier_transform_at = after_role + 2;
-        if bytes.get(after_role..carrier_transform_at) == Some(&[0, 0])
-            && rigid_transform_at(bytes, carrier_transform_at)
+        let matrix_at = after_role + 2;
+        if bytes.get(after_role..matrix_at) == Some(&[0, 0])
+            && rigid_transform_at(bytes, matrix_at)
                 .is_some_and(|stored| stored.agrees_with(transform))
         {
             let role = lp_utf16_bounded(bytes, at, 36..=38)?.0;
-            placements.push((role, at + 4, Some(carrier_transform_at)));
+            placements.push((role, at + 4, matrix_at));
         }
     }
     placements.extend(legacy_component_insert_placements(
         bytes,
         carrier_at,
-        relation.at,
+        relation_at,
         carrier_record_index,
         transform,
     ));
-    let (neutron_role, neutron_role_offset, carrier_offset) = sole(placements.into_iter())?;
-    Some(DesignComponentInsertConstruction {
-        relation_record_index,
-        carrier_record_index,
-        occurrence_identity: Some(occurrence_identity),
-        neutron_role,
-        neutron_role_offset: u64_from_index(neutron_role_offset),
-        occurrence_key: None,
-        placement: Some(assembly_features::DesignComponentInsertMatrix {
-            scope: Located {
-                value: transform,
-                offset: u64_from_index(transform_at),
-            },
-            carrier_offset: carrier_offset.map(u64_from_index),
-        }),
-        current: None,
-    })
+    sole(placements.into_iter())
 }
 
 fn unresolved_component_insert_carrier(
@@ -316,7 +373,7 @@ fn legacy_component_insert_placements(
     relation_at: usize,
     carrier_record_index: u32,
     transform: SketchPlacementMatrix,
-) -> Vec<(String, usize, Option<usize>)> {
+) -> Vec<(String, usize, usize)> {
     let Some((class_tag, after_tag)) =
         lp_ascii_filtered_view(bytes, carrier_at, 3..=3, u8::is_ascii_digit)
     else {
@@ -376,7 +433,7 @@ fn legacy_component_insert_placements(
             let Some((role, _)) = lp_utf16_bounded(bytes, role_at, 36..=36) else {
                 continue;
             };
-            placements.push((role, role_at + 4, Some(carrier_transform_at)));
+            placements.push((role, role_at + 4, carrier_transform_at));
         }
     }
     placements
