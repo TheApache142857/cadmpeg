@@ -3,7 +3,6 @@
 use super::super::body::tests::{occurrence, scope, Document};
 use super::*;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences;
-use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::design::container::Rollback;
 use cadmpeg_ir::ids::OccurrenceId;
@@ -34,175 +33,6 @@ fn set(operation: FeatureOperation) -> (Vec<OccurrenceId>, NativeOptions) {
     (set.occurrences, set.native_options)
 }
 
-/// Two items name one occurrence. The first one creates it where its group alone
-/// has neither rows nor a set step flag, where it is active, and where the
-/// design scope has one timeline.
-#[test]
-fn of_two_groups_with_one_occurrence_the_first_plain_one_creates_it() {
-    use crate::tree::operand_keys::OperandKeys;
-    use cadmpeg_f3d_native::records::feature::assembly_features::{
-        DesignComponentOccurrence, DesignComponentOccurrenceDraft,
-        DesignComponentOccurrencePlacement,
-    };
-    use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponentRow;
-    use cadmpeg_ir::design::container::OrderedKind;
-    use cadmpeg_ir::design::feature::FeatureDefinition;
-    use cadmpeg_ir::design::ids::ContainerId;
-    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
-
-    let stream = "f3d:Design/BulkStream.dat";
-    let root = crate::tree::file_root_id();
-    let carrier_id = format!("{stream}:design-component-occurrence#300");
-    let carrier = DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
-        id: carrier_id.clone(),
-        class_tag: "300".to_owned().try_into().unwrap(),
-        record_index: 12,
-        byte_offset: 300,
-        component_record_index: 44,
-        component_guid: "11111111-2222-4333-8444-555555555555"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        occurrence_guid: "123".to_owned().try_into().unwrap(),
-        placement: DesignComponentOccurrencePlacement::Base,
-        owner_entity: 3,
-    })
-    .unwrap();
-    let mut placed = Occurrence::new(occurrence("a"), root.clone(), None);
-    placed.native_ref = cadmpeg_ir::native::native_record_id(carrier_id);
-    let mut definition = ProductDefinition::new(root.clone(), Storage::Embedded);
-    definition.occurrences.push(placed.id.clone());
-    let (definitions, occurrences) = ([definition], [placed]);
-    let keys = OperandKeys::new(&[], &[], &[]);
-    let places = super::super::joint::Places::new(&definitions, &occurrences, &keys);
-    let ids =
-        ["first", "second"].map(|key| FeatureId::mint(format!("f3d:model:feature#{key}")).unwrap());
-    let elsewhere = FeatureId::mint("f3d:model:feature#elsewhere").unwrap();
-    let group = |record_index: u32| DesignNewComponent {
-        id: format!("{stream}:design-new-component#{record_index}"),
-        byte_offset: u64::from(record_index),
-        record_index,
-        rows: Vec::new(),
-        step_record_index: record_index + 1,
-        step_byte_offset: 500,
-        occurrence_record_index: 12,
-        no_result: false,
-        rolled_back: false,
-    };
-    let row = DesignNewComponentRow {
-        locator_record_index: 60,
-        matrix: None,
-    };
-    let rows = DesignNewComponent {
-        rows: vec![row],
-        ..group(20)
-    };
-    let no_result = DesignNewComponent {
-        no_result: true,
-        ..group(20)
-    };
-    let rolled_back = DesignNewComponent {
-        rolled_back: true,
-        ..group(20)
-    };
-    let before = |at: usize| Some(Rollback::Before(Member::Feature(ids[at].clone())));
-    let end = || Some(Rollback::End);
-    for (case, second, order, rollback, suppressed, creates) in [
-        ("rows", Some(rows.clone()), [0, 1], end(), false, true),
-        ("no result", Some(no_result), [0, 1], end(), false, true),
-        ("rolled back", Some(rolled_back), [0, 1], end(), false, true),
-        (
-            "two plain groups",
-            Some(group(20)),
-            [0, 1],
-            end(),
-            false,
-            false,
-        ),
-        (
-            "rows first",
-            Some(rows.clone()),
-            [1, 0],
-            end(),
-            false,
-            false,
-        ),
-        (
-            "marker between",
-            Some(rows.clone()),
-            [0, 1],
-            before(1),
-            false,
-            true,
-        ),
-        (
-            "marker before",
-            Some(rows.clone()),
-            [0, 1],
-            before(0),
-            false,
-            false,
-        ),
-        ("suppressed", Some(rows), [0, 1], end(), true, false),
-        ("one group", None, [0, 1], end(), false, true),
-    ] {
-        let has_second = second.is_some();
-        let records = super::super::records::Records {
-            design_new_components: [group(10)].into_iter().chain(second).collect(),
-            design_component_occurrences: vec![carrier.clone()],
-            ..Default::default()
-        };
-        let timeline = |key: &str, members: &[FeatureId], rollback| Container::Ordered {
-            id: ContainerId::mint(format!("f3d:model:container#{key}")).unwrap(),
-            name: None,
-            kind: OrderedKind::Timeline,
-            members: members.iter().cloned().map(Member::Feature).collect(),
-            folders: Vec::new(),
-            rollback,
-            placement: None,
-        };
-        let own = timeline("own", &order.map(|at| ids[at].clone()), rollback);
-        let other = timeline("other", std::slice::from_ref(&elsewhere), end());
-        let items = BTreeMap::from([
-            (ids[0].clone(), (stream.to_owned(), 10)),
-            (ids[1].clone(), (stream.to_owned(), 20)),
-        ]);
-        for containers in [vec![own.clone()], vec![own, other]] {
-            let case = format!("{case}, {} timeline(s)", containers.len());
-            let creates = creates && (containers.len() == 1 || !has_second);
-            let mut features = ids.clone().map(|id| {
-                let operation = FeatureOperation::Native {
-                    kind: cadmpeg_ir::codec_name!("f3d:NewComponent"),
-                    marker: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                };
-                Feature::new(id, FeatureDefinition::new(operation))
-            });
-            features[0].suppressed = Some(Dimension::Literal(suppressed));
-            let mut losses = Vec::new();
-            creations(
-                &mut features,
-                &containers,
-                &items,
-                &records,
-                &places,
-                &BTreeSet::from([root.clone()]),
-                &mut losses,
-            );
-            let places_it = features
-                .each_ref()
-                .map(|feature| matches!(feature.definition.operation, FeatureOperation::Place(_)));
-            assert_eq!(places_it, [creates, false], "{case}");
-            assert_eq!(losses.len(), usize::from(creates && has_second), "{case}");
-            for loss in losses {
-                let code = crate::loss::F3dLossCode::HistoryNewComponentFormAssumed;
-                assert_eq!(loss.code, code.kind(), "{case}");
-            }
-        }
-    }
-}
-
 #[test]
 fn a_transfer_joins_its_carrier_independently_of_creation_order() {
     use crate::tree::operand_keys::OperandKeys;
@@ -210,6 +40,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
         DesignComponentOccurrencePlacement,
     };
+    use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
     use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
         DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
     };
@@ -339,7 +170,6 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         &records,
         &places,
         &spanned,
-        &mut Vec::new(),
     );
     assert_eq!(moved.get(&cut_id), Some(&occurrence_id));
     assert!(
@@ -358,8 +188,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
             &items,
             &records,
             &places,
-            &spanned,
-            &mut Vec::new()
+            &spanned
         )
         .get(&cut_id),
         Some(&occurrence_id)
@@ -377,8 +206,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
             &items,
             &records,
             &places,
-            &spanned,
-            &mut Vec::new()
+            &spanned
         )
         .get(&cut_id),
         Some(&occurrence_id)
@@ -401,7 +229,6 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
             &records,
             &places,
             &spanned,
-            &mut Vec::new(),
         );
         assert_eq!(moved.get(&cut_id), Some(&occurrence_id), "{read}");
     }
@@ -423,8 +250,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         &items,
         &records,
         &places,
-        &spanned,
-        &mut Vec::new()
+        &spanned
     )
     .is_empty());
 
@@ -436,8 +262,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         &items,
         &records,
         &places,
-        &spanned,
-        &mut Vec::new()
+        &spanned
     )
     .is_empty());
     assert!(matches!(
@@ -468,8 +293,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         &items,
         &records,
         &ambiguous,
-        &spanned,
-        &mut Vec::new()
+        &spanned
     )
     .is_empty());
     assert!(matches!(
@@ -919,7 +743,6 @@ fn reparent_pass_two_does_not_override_pass_one_ambiguity() {
         &records,
         &places,
         &spanned,
-        &mut Vec::new(),
     );
     assert_eq!(
         moved.get(&cut_id),
