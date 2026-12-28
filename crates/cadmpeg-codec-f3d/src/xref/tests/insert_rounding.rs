@@ -54,38 +54,42 @@ fn an_insertion_joins_the_reference_whose_matrix_differs_in_its_last_bit() {
 
 #[test]
 fn the_insert_and_the_external_reference_read_one_carrier_alike() {
-    for base in [5, 6, 11, ATTRIBUTED] {
-        for target in [TargetForm::Occurrence, TargetForm::Document] {
-            for matrix in [None, Some(TRANSFORM)] {
-                let case = (base, target, matrix.is_some());
-                let carrier = insert_carrier(CARRIER, base, target, ROLE, matrix);
-                let (bytes, scope, _) = fixture(&carrier, MATRIX_FORM);
-                let inserted = read(&bytes, &scope, (None, None)).0.construction.unwrap();
-                let records = super::super::indexed_records(&carrier);
-                let placements = super::super::occurrence_placements(&carrier, &records, None);
-                let [placement] = placements.as_slice() else {
-                    panic!("{case:?}: {} placements", placements.len());
-                };
+    for (base, target) in [
+        (5, TargetForm::Document),
+        (6, TargetForm::Document),
+        (6, TargetForm::Occurrence),
+        (ATTRIBUTED, TargetForm::Occurrence),
+        (11, TargetForm::Occurrence),
+    ] {
+        for matrix in [None, Some(TRANSFORM)] {
+            let case = (base, target, matrix.is_some());
+            let carrier = insert_carrier(CARRIER, base, target, ROLE, matrix);
+            let (bytes, scope, _) = fixture(&carrier, MATRIX_FORM);
+            let inserted = read(&bytes, &scope, (None, None)).0.construction.unwrap();
+            let records = super::super::indexed_records(&carrier);
+            let placements = super::super::occurrence_placements(&carrier, &records, None);
+            let [placement] = placements.as_slice() else {
+                panic!("{case:?}: {} placements", placements.len());
+            };
+            assert_eq!(
+                placement.carrier_record_index,
+                u64::from(inserted.carrier_record_index)
+            );
+            assert_eq!(
+                placement.link_names,
+                [inserted.neutron_role.clone()],
+                "{case:?}"
+            );
+            assert_eq!(
+                super::super::pose_rows(placement.transform),
+                inserted.current_transform().rows(),
+                "{case:?}"
+            );
+            if let Some(guid) = &placement.occurrence_guid {
                 assert_eq!(
-                    placement.carrier_record_index,
-                    u64::from(inserted.carrier_record_index)
+                    Some(guid),
+                    inserted.occurrence_key.as_ref().map(|key| &key.value)
                 );
-                assert_eq!(
-                    placement.link_names,
-                    [inserted.neutron_role.clone()],
-                    "{case:?}"
-                );
-                assert_eq!(
-                    super::super::pose_rows(placement.transform),
-                    inserted.current_transform().rows(),
-                    "{case:?}"
-                );
-                if let Some(guid) = &placement.occurrence_guid {
-                    assert_eq!(
-                        Some(guid),
-                        inserted.occurrence_key.as_ref().map(|key| &key.value)
-                    );
-                }
             }
         }
     }

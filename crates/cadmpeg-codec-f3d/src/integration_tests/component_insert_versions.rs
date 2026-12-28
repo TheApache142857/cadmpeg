@@ -180,6 +180,7 @@ fn a_form_that_differs_from_the_corpus_document_is_assumed() {
         &occurrence,
         Form {
             typed: true,
+            tail: 196,
             ..MATRIX_FORM
         }
     ));
@@ -294,6 +295,9 @@ fn the_validator_refuses_a_matrix_that_the_frame_does_not_store() {
     }
 }
 
+/// A cross-document reference ends with the role of the occurrence, and the
+/// matrix follows it. A placement with another wrong member keeps that reading,
+/// which states no occurrence key.
 #[test]
 fn each_member_of_the_prologue_and_of_the_occurrence_placement_is_checked() {
     for (scope_version, base, target, typed) in GENERATIONS {
@@ -306,7 +310,10 @@ fn each_member_of_the_prologue_and_of_the_occurrence_placement_is_checked() {
             let mut changed = bytes.clone();
             changed[at] = value;
             let reading = read(&changed, &scope, versions).0;
-            (reading.construction.is_some(), reading.placement.is_some())
+            let has_key = reading
+                .construction
+                .map(|construction| construction.occurrence_key.is_some());
+            (has_key, reading.placement.is_some())
         };
         for (at, value) in [
             (table - 1, 1),
@@ -314,16 +321,20 @@ fn each_member_of_the_prologue_and_of_the_occurrence_placement_is_checked() {
             (table - 3 - 76 - 128 - 2, 0),
             (usize::try_from(scope.byte_offset()).unwrap() + 11, 1),
         ] {
-            assert_eq!(reads(at, value), (false, false), "scope byte {at}");
+            assert_eq!(reads(at, value), (None, false), "scope byte {at}");
         }
         let role_at = carrier.len() - 12 - 2 * ROLE.len();
-        for (at, value) in [
-            (role_at - 8, 1),
-            (carrier.len() - 12, 1),
-            (carrier.len() - 10, 0),
-            (24 + 1, 1),
+        let (refused, other_target) = match target {
+            TargetForm::Occurrence => ((None, true), (None, true)),
+            TargetForm::Document => ((Some(false), false), (Some(true), false)),
+        };
+        for (at, value, expected) in [
+            (role_at - 8, 1, refused),
+            (carrier.len() - 12, 1, refused),
+            (carrier.len() - 10, 0, refused),
+            (24 + 1, 1, other_target),
         ] {
-            assert_eq!(reads(at, value), (false, true), "placement byte {at}");
+            assert_eq!(reads(at, value), expected, "{target:?} placement byte {at}");
         }
     }
 }

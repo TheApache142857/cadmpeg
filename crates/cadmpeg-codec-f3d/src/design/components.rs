@@ -2476,11 +2476,14 @@ impl ComponentInserts {
             let id = crate::record_ids::neutral_component_insert_occurrence_id(scope);
             if let Some(construction) = construction {
                 inserts.occurrences.insert(scope.id.clone(), id.clone());
-                if construction.placement.is_some()
-                    && construction
-                        .current
-                        .is_some_and(|current| current.value == SketchPlacementMatrix::IDENTITY)
-                {
+                let is_repeated = construction
+                    .placement
+                    .as_ref()
+                    .is_none_or(|placement| placement.carrier_offset.is_some());
+                let states_a_move = construction
+                    .current
+                    .is_some_and(|current| current.value != SketchPlacementMatrix::IDENTITY);
+                if !is_repeated && !states_a_move {
                     inserts.moved.push(&scope.id);
                 }
             }
@@ -2581,7 +2584,7 @@ impl ComponentInserts {
         if !self.moved.is_empty() {
             losses.push(F3dLossCode::ComponentInsertCurrentPoseAssumed.note_records(
                 &self.moved,
-                "unresolved Component Insert occurrence(s) stand at the identity: their scope stores a matrix and their carrier stores the identity, which is assumed to be the current placement.",
+                "unresolved Component Insert occurrence(s) stand at an assumed current placement: their scope stores a matrix that their carrier does not repeat, and the carrier stores the identity or no matrix that was read.",
             ));
         }
         if !self.unordered.is_empty() {
