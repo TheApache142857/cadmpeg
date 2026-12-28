@@ -41,13 +41,16 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::spreadsheet::{CellAddress, Spreadsheet, SpreadsheetCell};
 use cadmpeg_ir::design::units::{Unit, UnitSymbol, ValueKind};
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::Native;
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::export::{ExportReport, FeatureOperationKind, LoweringOutcome};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector2, UnitVector3};
 use cadmpeg_ir::topology::CoedgeUseCurve;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::assembly::two_cubes;
 use cadmpeg_test_support::design;
 use roxmltree::Node;
@@ -1231,6 +1234,52 @@ fn features_behind_a_stored_state_stay_live() {
         bases.contains(&("Pocket", Some("BaseFeature"))),
         "{bases:?}"
     );
+}
+
+/// An external document that no occurrence places changes neither a complete
+/// history nor one behind a stored state, and a loss names it.
+#[test]
+fn an_unplaced_external_document_does_not_change_the_written_history() {
+    for base in [authored_design(false), pocket_in_a_stored_pad()] {
+        let mut source = ProductDefinition::new(
+            "synthetic:test:product#source".try_into().unwrap(),
+            Storage::External(ExternalDocument::default()),
+        );
+        source.label = Some("Source".to_owned());
+        for first in [false, true] {
+            let mut ir = base.clone();
+            let definitions = &mut ir.model.product_definitions;
+            let at = if first { 0 } else { definitions.len() };
+            definitions.insert(at, source.clone());
+            assert_eq!(xml_text(&encoded(&ir)), xml_text(&encoded(&base)));
+            let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+            assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+            let named = losses_of(plan.report(), "writer.record-omitted")
+                .iter()
+                .filter(|message| message.contains(source.id.as_str()))
+                .count();
+            assert_eq!(named, 1);
+        }
+    }
+}
+
+/// A second product that the document builds is not left out of the history.
+#[test]
+fn bodies_are_written_where_another_product_is_not_an_unplaced_document() {
+    let base = pocket_in_a_stored_pad();
+    let id: ProductDefinitionId = "synthetic:test:product#other".try_into().unwrap();
+    let mut embedded = base.clone();
+    embedded
+        .model
+        .product_definitions
+        .push(ProductDefinition::new(id.clone(), Storage::Embedded));
+    expect_bodies_without_history(&embedded);
+
+    let mut with_body = base;
+    let mut other = ProductDefinition::new(id, Storage::External(ExternalDocument::default()));
+    other.bodies = std::mem::take(&mut with_body.model.product_definitions[0].bodies);
+    with_body.model.product_definitions.push(other);
+    expect_bodies_without_history(&with_body);
 }
 
 #[test]

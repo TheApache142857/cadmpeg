@@ -14,7 +14,7 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::products::Storage;
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -48,16 +48,28 @@ pub(super) struct Step<'a> {
     pub(super) feature: &'a Feature,
 }
 
-fn scope(ir: &CadIr) -> Result<&DesignScope, CodecError> {
+/// The one scope of `ir`, with the product that it builds. Each other product
+/// is an external document without bodies, which no occurrence places.
+fn scope(ir: &CadIr) -> Result<(&DesignScope, &ProductDefinition), CodecError> {
     let design = &ir.design;
-    let ([scope], [definition]) = (
-        design.scopes.as_slice(),
-        ir.model.product_definitions.as_slice(),
-    ) else {
-        return Err(unsupported("expected one scope and one product definition"));
+    let [scope] = design.scopes.as_slice() else {
+        return Err(unsupported("expected one scope"));
     };
-    if definition.id != scope.definition
-        || definition.unstated.is_some()
+    let (built, others): (Vec<_>, Vec<_>) = ir
+        .model
+        .product_definitions
+        .iter()
+        .partition(|definition| definition.id == scope.definition);
+    let is_source = |definition: &&ProductDefinition| {
+        matches!(definition.storage, Storage::External(_))
+            && definition.bodies.is_empty()
+            && definition.instance_bodies.is_empty()
+            && definition.occurrences.is_empty()
+    };
+    let ([definition], true) = (built.as_slice(), others.iter().all(is_source)) else {
+        return Err(unsupported("expected one product definition"));
+    };
+    if definition.unstated.is_some()
         || scope.unstated.is_some()
         || matches!(definition.storage, Storage::External(_))
         || definition.active == Some(false)
@@ -100,7 +112,7 @@ fn scope(ir: &CadIr) -> Result<&DesignScope, CodecError> {
             "unproduced body {id} has no construction history"
         )));
     }
-    Ok(scope)
+    Ok((scope, definition))
 }
 
 pub(super) struct Entry<'a> {
@@ -248,7 +260,7 @@ pub(super) fn timeline<'a>(
         features,
         ..
     } = Records::read(ctx, ir)?;
-    let scope = scope(ir)?;
+    let (scope, _) = scope(ir)?;
     let parameters = Parameters::lower(&ir.design.parameters, &scope.definition, &mut Vec::new())?;
     let order = history(
         ir,
@@ -286,7 +298,7 @@ fn lower_each<'a>(
         features,
         mut sketches,
     } = Records::read(ctx, ir)?;
-    let scope = scope(ir)?;
+    let (scope, definition) = scope(ir)?;
     let design = &ir.design;
     let parameters = Parameters::lower(&design.parameters, &scope.definition, losses)?;
     let order = history(ir, scope, &containers, &features, &parameters, losses)?;
@@ -503,10 +515,7 @@ fn lower_each<'a>(
         .collect();
     if current.len() > lineage.len()
         || ir.geometry.bodies.iter().any(|b| !current.contains(&b.id))
-        || ir.model.product_definitions[0]
-            .bodies
-            .iter()
-            .any(|id| !current.contains(id))
+        || definition.bodies.iter().any(|id| !current.contains(id))
     {
         return Err(unsupported("body without a resolved history result"));
     }
@@ -518,6 +527,15 @@ fn lower_each<'a>(
         scope.definition.as_str(),
         "source scope roots and current state records replaced by PartDesign bodies",
     );
+    for source in &ir.model.product_definitions {
+        if source.id != definition.id {
+            dropped(
+                losses,
+                source.id.as_str(),
+                "external document that no occurrence places",
+            );
+        }
+    }
     for container in &design.containers {
         dropped(
             losses,
