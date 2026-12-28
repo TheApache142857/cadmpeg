@@ -25,6 +25,7 @@ fn an_insertion_joins_the_reference_whose_matrix_differs_in_its_last_bit() {
                 TargetForm::Document,
                 Form {
                     typed: true,
+                    tail: 196,
                     ..MATRIX_FORM
                 },
             ),

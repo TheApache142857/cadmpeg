@@ -272,7 +272,8 @@ fn a_frame_without_an_identity_flag_reads_its_matrix_at_offset_49() {
     prologue.extend_from_slice(&reference);
     prologue.push(1);
     prologue.extend(matrix);
-    let tail = 381 - (11 + prologue.len() + 3 + 4 + reference.len() + 8 + 32);
+    let tail = 88;
+    prologue.resize(381 - (11 + 3 + 4 + reference.len() + 8 + 32 + tail), 0);
     let (scope, scope_at) = push_scope(&mut bytes, *b"388", &prologue, &reference, tail);
     assert_eq!(scope.record_index, SCOPE);
     assert_eq!(scope.canonical_name_frame_length(), Some(381));
