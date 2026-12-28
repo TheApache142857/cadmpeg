@@ -878,48 +878,6 @@ pub(crate) mod move_transform_frame_293 {
     pub(crate) const FORM: usize = 83;
 }
 
-/// Byte offsets for the `component_insert_identity_scope_compact` record.
-///
-/// Spec §3.1. Record length 261 B.
-///
-/// ```text
-/// Offsets are relative to the primary indexed header. The paired indexed header begins at offset 261 for every admitted class pair.
-/// ```
-pub(crate) mod component_insert_identity_scope_compact {
-    /// Offset of `occurrence_identity` (`u64`, little-endian). Spec §3.1.
-    pub(crate) const OCCURRENCE_IDENTITY: usize = 25;
-}
-
-/// Byte offsets for the `component_insert_identity_scope_shifted_prefix` record.
-///
-/// Spec §3.1. Record length 122 B.
-///
-/// ```text
-/// Offsets are relative to the primary indexed header. The 256-, 257- and 267-byte identity forms share this prefix. The generation-specific scope tail begins at offset 122.
-/// ```
-pub(crate) mod component_insert_identity_scope_shifted_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 122;
-    /// Offset of `occurrence_identity` (`u64`, little-endian). Spec §3.1.
-    pub(crate) const OCCURRENCE_IDENTITY: usize = 21;
-}
-
-/// Byte offsets for the `component_insert_scope_283_262_385` record.
-///
-/// Spec §3.1. Record length 385 B.
-///
-/// ```text
-/// Offsets are relative to the primary class-283 indexed header. The paired class-262 indexed header begins at offset 385. The final fixed tail contains generation state bytes between the typed lanes and the paired header.
-/// ```
-pub(crate) mod component_insert_scope_283_262_385 {
-    /// Offset of `transform` (`f64[16]`, little-endian). Spec §3.1.
-    pub(crate) const TRANSFORM: usize = 46;
-    /// Offset of `zero_after_null_guid` (`bytes[3]`). Spec §3.1.
-    pub(crate) const ZERO_AFTER_NULL_GUID: usize = 250;
-    /// Offset of `reference_count` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const REFERENCE_COUNT: usize = 253;
-}
-
 /// Byte offsets for the `canvas_geometry_prefix` record.
 ///
 /// Spec §3.1. Record length 217 B.
@@ -1442,56 +1400,6 @@ pub(crate) mod copy_paste_prefix {
 pub(crate) mod copy_paste_identity_source_prefix {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 62;
-}
-
-/// Byte offsets for the `component_insert_identity_scope_272_prefix` record.
-///
-/// Spec §3.1. Record length 126 B.
-pub(crate) mod component_insert_identity_scope_272_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 126;
-    /// Offset of `relation_reference` (`bytes[5]`). Spec §3.1.
-    pub(crate) const RELATION_REFERENCE: usize = 37;
-    /// Offset of `identity_markers` (`bytes[2]`). Spec §3.1.
-    pub(crate) const IDENTITY_MARKERS: usize = 48;
-}
-
-/// Byte offsets for the `component_insert_matrix_scope_400_prefix` record.
-///
-/// Spec §3.1. Record length 254 B.
-pub(crate) mod component_insert_matrix_scope_400_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 254;
-}
-
-/// Byte offsets for the `component_insert_matrix_scope_404_prefix` record.
-///
-/// Spec §3.1. Record length 258 B.
-pub(crate) mod component_insert_matrix_scope_404_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 258;
-    /// Offset of `transform` (`f64[16]`, little-endian). Spec §3.1.
-    pub(crate) const TRANSFORM: usize = 54;
-}
-
-/// Byte offsets for the `component_insert_identity_scope_276_prefix` record.
-///
-/// Spec §3.1. Record length 130 B.
-pub(crate) mod component_insert_identity_scope_276_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 130;
-}
-
-/// Byte offsets for the `component_insert_typed_matrix_scope_584_prefix` record.
-///
-/// Spec §3.1. Record length 290 B.
-///
-/// ```text
-/// The frame is 584 bytes; this record covers the prefix through the null GUID.
-/// ```
-pub(crate) mod component_insert_typed_matrix_scope_584_prefix {
-    /// Offset of `transform` (`f64[16]`, little-endian). Spec §3.1.
-    pub(crate) const TRANSFORM: usize = 86;
 }
 
 /// Byte offsets for the `emboss_scope_reference_table_prefix` record.

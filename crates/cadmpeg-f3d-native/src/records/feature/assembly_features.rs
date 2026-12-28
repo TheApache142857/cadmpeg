@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component insert, derived instance, occurrence and copy-paste component features.
 
-use crate::bytes::{PLAIN_LOCAL_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::local_component_occurrence_empty_attributes_prefix as empty_prefix;
 use crate::layout::local_component_occurrence_empty_attributes_sourced_prefix as empty_sourced_prefix;
 use crate::layout::local_component_occurrence_leading_flag_body as leading_body;
