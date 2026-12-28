@@ -445,7 +445,7 @@ fn read_streams(
             ),
             occurrence_base: crate::design::decode::meta::sole_type_version(
                 class_types.values().map(|row| &***row),
-                OCCURRENCE_BASE_TYPE_GUID,
+                crate::xref::insert_carrier::OCCURRENCE_BASE_TYPE_GUID,
             ),
             axis_classes: &axis_classes,
             chamfer_versions: ChamferVersions::from_rows(&class_types),

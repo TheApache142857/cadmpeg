@@ -46,7 +46,7 @@ use cadmpeg_f3d_native::bytes::{
 };
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::scene::ROOT_INSTANCE_NAME;
-use cadmpeg_f3d_native::records::sketch_placement::{placements_agree, SketchPlacementMatrix};
+use cadmpeg_f3d_native::records::sketch_placement::placements_agree;
 use cadmpeg_f3d_native::records::{
     component_path::ComponentPathTransform,
     feature::{assembly_features::DesignComponentInsertConstruction, scope::DesignParameterScope},
