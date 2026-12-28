@@ -1260,7 +1260,7 @@ fn an_unplaced_external_document_does_not_change_the_written_history() {
 
 /// The entities that the losses of omitted records name.
 fn omitted_entities(report: &ExportReport) -> Vec<&str> {
-    let code = FreecadLossCode::WriterRecordOmitted.kind();
+    let code = FreecadLossCode::WriterRecordOmitted.note("").code;
     let losses = report.losses.iter().filter(|loss| loss.code == code);
     losses.filter_map(|loss| loss.entity.as_deref()).collect()
 }
