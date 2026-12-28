@@ -62,7 +62,7 @@ pub(crate) struct InsertCarrier {
     pub(crate) role_offset: usize,
     pub(crate) occurrence_key: Located<DesignRelaxedGuidText>,
     /// The current placement; absent for the identity.
-    pub(crate) matrix: Option<(SketchPlacementMatrix, usize)>,
+    pub(crate) matrix: Option<Located<SketchPlacementMatrix>>,
 }
 
 /// The occurrence placement `record_index` at `at`, up to the next indexed
@@ -137,20 +137,34 @@ fn word(bytes: &[u8], at: &mut usize) -> Option<u32> {
     Some(value)
 }
 
-/// The identity flag and the matrix that a clear flag precedes.
-pub(crate) fn placement(
-    bytes: &[u8],
-    at: &mut usize,
-) -> Option<Option<(SketchPlacementMatrix, usize)>> {
+/// An identity flag, and the matrix that follows a clear one.
+pub(crate) enum Placement {
+    Identity,
+    Matrix(Located<SketchPlacementMatrix>),
+}
+
+impl Placement {
+    pub(crate) fn matrix(self) -> Option<Located<SketchPlacementMatrix>> {
+        match self {
+            Self::Identity => None,
+            Self::Matrix(matrix) => Some(matrix),
+        }
+    }
+}
+
+pub(crate) fn placement(bytes: &[u8], at: &mut usize) -> Option<Placement> {
     if flag(bytes, at)? {
-        return Some(None);
+        return Some(Placement::Identity);
     }
     let offset = *at;
-    let matrix = cadmpeg_f3d_native::bytes::matrix_rows_at(bytes, offset)?
+    let value = cadmpeg_f3d_native::bytes::matrix_rows_at(bytes, offset)?
         .try_into()
         .ok()?;
     *at += 16 * 8;
-    Some(Some((matrix, offset)))
+    Some(Placement::Matrix(Located {
+        value,
+        offset: u64_from_index(offset),
+    }))
 }
 
 fn guid(bytes: &[u8], at: &mut usize) -> Option<Located<DesignRelaxedGuidText>> {
@@ -212,7 +226,7 @@ fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<
     if !repeated.names_component() || placed.is_some_and(|placed| !placed.same(&repeated)) {
         return None;
     }
-    let matrix = placement(bytes, at)?;
+    let matrix = placement(bytes, at)?.matrix();
     if word(bytes, at)? != 0 {
         return None;
     }

@@ -2428,7 +2428,7 @@ impl ComponentInserts {
             let construction = scope.component_insert_construction();
             let partial = scope.component_insert_placement();
             let Some(placement) = construction
-                .map(DesignComponentInsertConstruction::transform)
+                .map(DesignComponentInsertConstruction::current_transform)
                 .or_else(|| partial.map(DesignComponentInsertPlacement::transform))
             else {
                 continue;
@@ -2462,10 +2462,11 @@ impl ComponentInserts {
             let id = crate::record_ids::neutral_component_insert_occurrence_id(scope);
             if let Some(construction) = construction {
                 inserts.occurrences.insert(scope.id.clone(), id.clone());
-                if construction
-                    .placement
-                    .as_ref()
-                    .is_some_and(|placement| placement.carrier_offset.is_none())
+                if construction.current.is_none()
+                    && construction
+                        .placement
+                        .as_ref()
+                        .is_some_and(|placement| placement.carrier_offset.is_none())
                 {
                     inserts.moved.push(&scope.id);
                 }
@@ -4233,6 +4234,7 @@ mod tests {
                     neutron_role_offset: 0,
                     occurrence_key: None,
                     placement: None,
+                    current: None,
                 },
             );
         }
@@ -4460,6 +4462,32 @@ mod tests {
                 moved.then(|| crate::loss::F3dLossCode::ComponentInsertCurrentPoseAssumed.kind());
             assert_eq!(loss_codes(&inserts), Vec::from_iter(expected));
         }
+    }
+
+    #[test]
+    fn an_unresolved_insert_stands_at_the_current_matrix_of_its_carrier() {
+        let mut scope = placed_component_insert_scope(40, "role", [1.0, 2.0, 3.0], None);
+        let mut current = identity_matrix();
+        current[1][3] = 7.0;
+        if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::ComponentInsert(
+            slot,
+        ) = scope.payload_mut()
+        {
+            slot.construction.as_mut().unwrap().current =
+                Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: current.try_into().unwrap(),
+                    offset: 0,
+                });
+        }
+        let scopes = [scope];
+        let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
+
+        let inserts = super::ComponentInserts::decide(&scopes, &timelines, &[]);
+
+        let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
+        let rows = occurrences[0].transform.unwrap().rows();
+        assert_eq!([rows[0][3], rows[1][3], rows[2][3]], [0.0, 70.0, 0.0]);
+        assert!(inserts.losses().is_empty());
     }
 
     #[test]

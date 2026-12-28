@@ -144,27 +144,42 @@ fn an_insert_does_not_read_with_the_members_of_another_version() {
 }
 
 #[test]
-fn a_moved_occurrence_keeps_the_insertion_frame_of_its_scope() {
+fn a_moved_occurrence_keeps_the_insertion_frame_and_the_current_matrix() {
     for (scope_version, base, target, typed) in GENERATIONS {
-        for current in [Some(MOVED), None] {
+        for (inserted, current) in [
+            (Some(TRANSFORM), Some(MOVED)),
+            (Some(TRANSFORM), None),
+            (None, Some(MOVED)),
+        ] {
             let carrier = insert_carrier(CARRIER, base, target, ROLE, current);
             let (bytes, scope, relation_at) =
-                fixture(&carrier, form(scope_version, typed, true, Some(TRANSFORM)));
+                fixture(&carrier, form(scope_version, typed, true, inserted));
             let versions = (Some(scope_version), Some(base));
             let construction = read(&bytes, &scope, versions).0.construction.unwrap();
-            assert_eq!(construction.transform().rows(), TRANSFORM);
+            assert_eq!(
+                construction.transform().rows(),
+                inserted.unwrap_or(crate::xref::IDENTITY_ROWS)
+            );
             assert_eq!(construction.carrier_transform_offset(), None);
+            assert_eq!(
+                construction.current.map(|matrix| matrix.value.rows()),
+                current
+            );
             assert!(construction.carrier_moved());
+            let wire = serde_json::to_value(&construction).unwrap();
+            assert_eq!(construction, serde_json::from_value(wire).unwrap());
+            if let Some(matrix) = construction.current {
+                let mut after_role = construction.clone();
+                after_role.current.as_mut().unwrap().offset = construction.neutron_role_offset + 1;
+                assert!(matrix.offset < construction.neutron_role_offset);
+                assert!(paired_frame_rejected(
+                    scope.clone(),
+                    after_role,
+                    relation_at
+                ));
+            }
             assert!(!paired_frame_rejected(scope, construction, relation_at));
         }
-        let carrier = insert_carrier(CARRIER, base, target, ROLE, Some(MOVED));
-        let (bytes, scope, _) = fixture(&carrier, form(scope_version, typed, true, None));
-        let (reading, _) = read(&bytes, &scope, (Some(scope_version), Some(base)));
-        assert!(reading.construction.is_none());
-        let placement = reading.placement.unwrap();
-        assert_eq!(placement.occurrence_identity, IDENTITY);
-        assert_eq!(placement.carrier_record_index, Some(CARRIER));
-        assert!(placement.matrix.is_none());
     }
 }
 

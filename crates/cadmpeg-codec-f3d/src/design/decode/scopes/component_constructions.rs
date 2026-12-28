@@ -156,14 +156,11 @@ fn read_insert_prologue(
         return None;
     }
     at += 1;
-    let matrix = crate::xref::insert_carrier::placement(bytes, &mut at)?;
+    let matrix = crate::xref::insert_carrier::placement(bytes, &mut at)?.matrix();
     let end = fixed_utf16_ascii_eq(bytes, at, NULL_COMPONENT_INSERT_GUID)?;
     (bytes.get(end..)? == [0; ZEROS_BEFORE_TABLE]).then(|| InsertPrologue {
         occurrence_identity,
-        matrix: matrix.map(|(value, offset)| Located {
-            value,
-            offset: u64_from_index(offset),
-        }),
+        matrix,
     })
 }
 
@@ -171,8 +168,7 @@ const ZEROS_BEFORE_TABLE: usize = 3;
 const NULL_COMPONENT_INSERT_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 /// The insertion that `prologue`, the relation and the occurrence placement
-/// state together. An occurrence that left an identity insertion frame has no
-/// matrix that the scope repeats, so it gives no construction.
+/// state together.
 fn component_insert_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -189,16 +185,18 @@ fn component_insert_construction(
         u64::from(carrier_record_index),
         occurrence_base,
     )?;
-    let placement = match (&prologue.matrix, carrier.matrix) {
-        (None, None) => None,
-        (None, Some(_)) => return None,
-        (Some(inserted), current) => Some(assembly_features::DesignComponentInsertMatrix {
-            scope: inserted.clone(),
-            carrier_offset: current
-                .filter(|(matrix, _)| matrix.agrees_with(inserted.value))
-                .map(|(_, offset)| u64_from_index(offset)),
-        }),
+    let (repeated, current) = match (prologue.matrix, carrier.matrix) {
+        (Some(inserted), Some(carried)) if carried.value.agrees_with(inserted.value) => {
+            (Some(carried.offset), None)
+        }
+        (_, carried) => (None, carried),
     };
+    let placement = prologue
+        .matrix
+        .map(|scope| assembly_features::DesignComponentInsertMatrix {
+            scope,
+            carrier_offset: repeated,
+        });
     Some(DesignComponentInsertConstruction {
         relation_record_index: *scope.reference_members().values().next()?,
         carrier_record_index,
@@ -207,6 +205,7 @@ fn component_insert_construction(
         neutron_role_offset: u64_from_index(carrier.role_offset),
         occurrence_key: Some(carrier.occurrence_key),
         placement,
+        current,
     })
 }
 
@@ -274,6 +273,7 @@ fn unflagged_insert_construction(
             },
             carrier_offset: carrier_offset.map(u64_from_index),
         }),
+        current: None,
     })
 }
 

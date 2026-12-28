@@ -712,10 +712,11 @@ pub(crate) fn component_insert_reference<'a>(
     stream: &str,
     construction: &DesignComponentInsertConstruction,
 ) -> Option<&'a XrefReference> {
-    let kept_placement = construction
-        .placement
-        .as_ref()
-        .is_some_and(|placement| placement.carrier_offset.is_none());
+    let kept_placement = construction.current.is_some()
+        || construction
+            .placement
+            .as_ref()
+            .is_some_and(|placement| placement.carrier_offset.is_none());
     let mut matches = references.iter().filter(|reference| {
         reference.neutron_role.as_str() == construction.neutron_role
             && reference.placement_source.as_ref().is_some_and(|source| {

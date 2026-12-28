@@ -433,6 +433,7 @@ mod tests {
                     offset: 40,
                 }),
                 placement: None,
+                current: None,
             });
         }
         let id = OccurrenceId::mint("f3d:model:occurrence#insert").unwrap();

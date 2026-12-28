@@ -1211,6 +1211,9 @@ pub(super) fn validate_parameter_scopes(
                                 .carrier_offset
                                 .is_none_or(|offset| (role_at < offset) == role_leads_matrix)
                     });
+                let current_before_role = construction
+                    .current
+                    .is_none_or(|matrix| matrix.offset < role_at);
                 let role_valid = valid_component_insert_role(&construction.neutron_role);
                 scope
                     .reference_members()
@@ -1220,10 +1223,13 @@ pub(super) fn validate_parameter_scopes(
                     && construction.carrier_record_index != construction.relation_record_index
                     && role_valid
                     && frame_matches_transform
+                    && current_before_role
                     && relation.is_some_and(|relation| {
                         construction
                             .carrier_transform_offset()
-                            .is_none_or(|offset| offset < relation.byte_offset)
+                            .into_iter()
+                            .chain(construction.current.map(|matrix| matrix.offset))
+                            .all(|offset| offset < relation.byte_offset)
                     })
                     && (native.xref_references.is_empty()
                         || crate::xref::component_insert_reference(

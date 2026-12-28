@@ -79,6 +79,16 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_occurrence_identity, u64, "occurrence_identity");
 cadmpeg_core::named_optional_field!(deserialize_transform, SketchPlacementMatrix, "transform");
+cadmpeg_core::named_optional_field!(
+    deserialize_current_transform,
+    SketchPlacementMatrix,
+    "current_transform"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_current_transform_offset,
+    u64,
+    "current_transform_offset"
+);
 cadmpeg_core::named_optional_field!(deserialize_transform_offset, u64, "transform_offset");
 cadmpeg_core::named_optional_field!(
     deserialize_occurrence_key,
@@ -112,6 +122,9 @@ pub struct DesignComponentInsertConstruction {
     /// Explicit scope-local placement and its optional repeated carrier location.
     /// Absence is the encoded identity form.
     pub placement: Option<DesignComponentInsertMatrix>,
+    /// Matrix of the carrier when it is another placement than the one of the
+    /// scope: the current pose of an occurrence that left its insertion frame.
+    pub current: Option<Located<SketchPlacementMatrix>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -123,11 +136,21 @@ pub struct DesignComponentInsertMatrix {
 impl DesignComponentInsertConstruction {
     #[must_use]
     pub fn carrier_moved(&self) -> bool {
-        self.occurrence_key.is_some()
-            && self
-                .placement
-                .as_ref()
-                .is_some_and(|matrix| matrix.carrier_offset.is_none())
+        self.current.is_some()
+            || self.occurrence_key.is_some()
+                && self
+                    .placement
+                    .as_ref()
+                    .is_some_and(|matrix| matrix.carrier_offset.is_none())
+    }
+
+    /// The pose of the occurrence: the matrix of a moved carrier, else the
+    /// placement of the scope.
+    #[must_use]
+    pub fn current_transform(&self) -> &SketchPlacementMatrix {
+        self.current
+            .as_ref()
+            .map_or_else(|| self.transform(), |matrix| &matrix.value)
     }
 
     #[must_use]
@@ -203,6 +226,21 @@ struct DesignComponentInsertConstructionWire {
         deserialize_with = "deserialize_carrier_transform_offset"
     )]
     carrier_transform_offset: Option<u64>,
+    /// Row-major matrix of the carrier in centimetres, when it is not
+    /// `transform`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_current_transform"
+    )]
+    current_transform: Option<SketchPlacementMatrix>,
+    /// Byte offset of the first scalar of `current_transform`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_current_transform_offset"
+    )]
+    current_transform_offset: Option<u64>,
 }
 
 impl Serialize for DesignComponentInsertConstruction {
@@ -224,6 +262,10 @@ impl Serialize for DesignComponentInsertConstruction {
             transform_offset: Option<u64>,
             #[serde(skip_serializing_if = "Option::is_none")]
             carrier_transform_offset: Option<u64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            current_transform: Option<SketchPlacementMatrix>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            current_transform_offset: Option<u64>,
         }
         WireRef {
             relation_record_index: self.relation_record_index,
@@ -236,6 +278,8 @@ impl Serialize for DesignComponentInsertConstruction {
             transform: *self.transform(),
             transform_offset: self.transform_offset(),
             carrier_transform_offset: self.carrier_transform_offset(),
+            current_transform: self.current.map(|matrix| matrix.value),
+            current_transform_offset: self.current.map(|matrix| matrix.offset),
         }
         .serialize(serializer)
     }
@@ -259,6 +303,16 @@ impl TryFrom<DesignComponentInsertConstructionWire> for DesignComponentInsertCon
             (None, None) => None,
             _ => return Err("occurrence_key and occurrence_key_offset occur together".into()),
         };
+        let current = match (wire.current_transform, wire.current_transform_offset) {
+            (Some(_), Some(_)) if wire.carrier_transform_offset.is_some() => {
+                return Err("current_transform excludes carrier_transform_offset".into())
+            }
+            (Some(value), Some(offset)) => Some(Located { value, offset }),
+            (None, None) => None,
+            _ => {
+                return Err("current_transform and current_transform_offset occur together".into())
+            }
+        };
         Ok(Self {
             relation_record_index: wire.relation_record_index,
             carrier_record_index: wire.carrier_record_index,
@@ -267,6 +321,7 @@ impl TryFrom<DesignComponentInsertConstructionWire> for DesignComponentInsertCon
             neutron_role_offset: wire.neutron_role_offset,
             occurrence_key,
             placement,
+            current,
         })
     }
 }
@@ -288,6 +343,8 @@ impl From<DesignComponentInsertConstruction> for DesignComponentInsertConstructi
             transform,
             transform_offset,
             carrier_transform_offset,
+            current_transform: record.current.map(|matrix| matrix.value),
+            current_transform_offset: record.current.map(|matrix| matrix.offset),
         }
     }
 }
