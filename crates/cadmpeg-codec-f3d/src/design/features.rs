@@ -87,6 +87,7 @@ pub(crate) fn read<'a>(
                 id: neutral_feature_id(scope),
                 ordinal,
                 name: placement
+                    .filter(|_| scope.label.is_none())
                     .and_then(|placement| placement.display_name.clone())
                     .unwrap_or_else(|| name(scope, losses)),
                 suppressed: suppressed(scope, losses),

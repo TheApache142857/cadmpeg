@@ -161,7 +161,7 @@ Offsets are relative to the typed Geometry member's indexed header.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `class_tag_length` | `u32` | little | spec | The member starts with `u32 3` |
+| 0 | 4 | `class_tag_length` | `u32` | little | spec | member starts with `u32 3` |
 | 4 | 3 | `class_tag` | `bytes[3]` | little | spec | its three-digit dynamic class tag |
 | 7 | 8 | `entity_suffix` | `u64` | little | spec | the owning u64 sketch entity suffix |
 | 15 | 4 | `zero_run` | `bytes[4]` | little | spec | Four zero bytes and one same-segment marked owner reference follow |

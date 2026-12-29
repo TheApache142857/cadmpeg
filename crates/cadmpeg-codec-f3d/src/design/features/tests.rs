@@ -32,7 +32,7 @@ fn a_sketch_takes_the_display_name_of_the_placement_that_names_its_scope() {
         "scope_record_index": 20, "display_name": "Mounting holes"
     }))
     .unwrap();
-    let scopes = [
+    let mut scopes = [
         scope(STREAM, DesignFeatureKind::Sketch, 20),
         scope(STREAM, DesignFeatureKind::Sketch, 21),
     ];
@@ -56,6 +56,18 @@ fn a_sketch_takes_the_display_name_of_the_placement_that_names_its_scope() {
     );
     assert_eq!(other.sketch, None);
     assert_ne!(other.name, "Mounting holes");
+
+    scopes[0].label = Some(cadmpeg_f3d_native::records::identity::Located {
+        value: "Lid".to_owned(),
+        offset: Default::default(),
+    });
+    let labeled = read(
+        &scopes,
+        &ordinals(&scopes, &timelines),
+        std::slice::from_ref(&placement),
+        &mut Vec::new(),
+    );
+    assert_eq!(labeled[0].name, "Lid");
 }
 
 #[test]
