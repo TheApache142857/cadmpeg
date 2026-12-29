@@ -343,7 +343,9 @@ fn sketch_container_row(
     )?;
     let entity_suffix = frame.entity_id;
     let unnamed = is_unnamed_container(frame.design_type.version);
-    let member_at = if !unnamed {
+    let member_at = if unnamed {
+        second_records.get(&entity_suffix).copied()
+    } else {
         let Some(NamedEntityHeader {
             entity_id,
             end: header_end,
@@ -366,8 +368,6 @@ fn sketch_container_row(
             )));
         }
         offsets.next_offset(header_end)
-    } else {
-        second_records.get(&entity_suffix).copied()
     };
     let Some(member_at) = member_at.filter(|&at| at + 11 <= frame.end) else {
         return Err(crate::design::text::malformed_design(format_args!(
