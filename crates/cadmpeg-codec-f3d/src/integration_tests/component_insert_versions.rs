@@ -282,6 +282,121 @@ fn a_scope_with_a_property_is_read_and_assumed() {
     assert!(assumed);
 }
 
+#[test]
+fn an_occurrence_placement_with_another_member_form_is_assumed() {
+    const OTHER_TYPE: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    let carrier = insert_carrier(CARRIER, 11, TargetForm::Occurrence, ROLE, Some(TRANSFORM));
+    let find = |bytes: &[u8]| {
+        let found = carrier.windows(bytes.len()).position(|it| it == bytes);
+        found.unwrap()
+    };
+    let mut inline_type = Vec::new();
+    crate::test_support::lp_ascii(&mut inline_type, OTHER_TYPE);
+    let name_at = 11 + 4;
+    let block_at = find(&[11, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]) + 4;
+    let metadata_at = find(&[1, 17, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    let owner_type_at = carrier.len() - 2;
+
+    let mut named = carrier.clone();
+    named.splice(name_at..name_at + 4, [2, 0, 0, 0, b'a', b'b']);
+    let mut without_block = carrier.clone();
+    without_block.splice(block_at..block_at + 5, [0]);
+    let mut null_metadata = carrier.clone();
+    null_metadata[metadata_at + 1] = 0;
+    let mut typed_metadata = carrier.clone();
+    let after_target = metadata_at + 9;
+    typed_metadata.splice(after_target..after_target, inline_type.clone());
+    let mut typed_owner = carrier.clone();
+    typed_owner.splice(owner_type_at..owner_type_at, inline_type);
+    let component = b"E03784ED-5E19-4E14-B9F2-3B07017018CD";
+    let mut other_component = carrier.clone();
+    for at in 0..carrier.len() - component.len() {
+        if carrier[at..].starts_with(component) {
+            other_component[at..at + component.len()].copy_from_slice(OTHER_TYPE.as_bytes());
+        }
+    }
+    for (form, changed) in [
+        ("instance name", named),
+        ("absent property block", without_block),
+        ("null metadata", null_metadata),
+        ("typed metadata", typed_metadata),
+        ("typed owner", typed_owner),
+        ("other component type", other_component),
+    ] {
+        let (bytes, scope, _) = fixture(&changed, MATRIX_FORM);
+        let (reading, assumed) = read(&bytes, &scope, (Some(3), Some(11)));
+        let construction = reading.construction.expect(form);
+        assert_eq!(construction.neutron_role, ROLE, "{form}");
+        assert!(construction.occurrence_key.is_some(), "{form}");
+        assert!(assumed, "{form}");
+    }
+}
+
+/// A carrier that ends in no known member still names its source document.
+#[test]
+fn a_carrier_without_a_matrix_gives_the_link_name_of_its_source_and_is_assumed() {
+    const LINK: &str = "b2231f72-46dc-40fa-b8e8-10cd208d7df8_urn:adsk:test";
+    let mut carrier = Vec::new();
+    crate::test_support::indexed_header(&mut carrier, *b"334", CARRIER);
+    carrier.extend_from_slice(&[0; 8]);
+    carrier.push(1);
+    carrier.extend_from_slice(&1_u32.to_le_bytes());
+    carrier.extend(crate::test_support::typed_cross_document_reference(
+        159,
+        "E03784ED-5E19-4E14-B9F2-3B07017018CD",
+        LINK,
+    ));
+    carrier.extend_from_slice(&11_u32.to_le_bytes());
+    carrier.push(9);
+    for matrix in [None, Some(TRANSFORM)] {
+        let (bytes, scope, relation_at) = fixture(
+            &carrier,
+            Form {
+                matrix,
+                ..MATRIX_FORM
+            },
+        );
+        let (reading, assumed) = read(&bytes, &scope, (Some(3), Some(11)));
+        let construction = reading.construction.unwrap();
+        assert!(assumed && construction.occurrence_key.is_none());
+        assert_eq!(construction.neutron_role, LINK);
+        assert_eq!(construction.neutron_role_offset, 159);
+        assert_eq!(construction.carrier_transform_offset(), None);
+        assert!(!paired_frame_rejected(scope, construction, relation_at));
+    }
+}
+
+/// The occurrence role follows the matrix; the link name of the source
+/// document stands before it.
+#[test]
+fn the_role_after_a_matrix_goes_before_the_name_before_it() {
+    const LINK: &str = "c3342a83-57ed-41fb-a9f9-21de319e8ea9";
+    let mut carrier = Vec::new();
+    crate::test_support::indexed_header(&mut carrier, *b"298", CARRIER);
+    carrier.push(9);
+    carrier.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(LINK).unwrap());
+    carrier.extend_from_slice(&[0, 0]);
+    let matrix = TRANSFORM.into_iter().flatten();
+    carrier.extend(matrix.flat_map(f64::to_le_bytes));
+    let second_header_at = carrier.len();
+    let mut repeated = carrier.clone();
+    carrier.extend_from_slice(&[0; 4]);
+    crate::test_support::indexed_header(&mut repeated, *b"298", CARRIER);
+    for carrier in [&mut carrier, &mut repeated] {
+        carrier.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(ROLE).unwrap());
+        carrier.extend_from_slice(&[0, 1, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let (bytes, scope, _) = fixture(carrier, MATRIX_FORM);
+        let (reading, assumed) = read(&bytes, &scope, (Some(3), Some(11)));
+        let construction = reading.construction.unwrap();
+        assert_eq!(construction.neutron_role, ROLE);
+        assert_eq!(
+            construction.carrier_transform_offset(),
+            Some(u64_from_index(second_header_at - 128))
+        );
+        assert!(assumed);
+    }
+}
+
 /// A carrier that no member list closes, with the role after an equal matrix.
 #[test]
 fn a_role_after_an_equal_matrix_is_read_and_assumed() {

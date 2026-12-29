@@ -232,14 +232,55 @@ fn guid(bytes: &[u8], at: &mut usize) -> Option<Located<DesignRelaxedGuidText>> 
     })
 }
 
-fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<InsertCarrier> {
-    let (tag, mut at) = lp_ascii_strict(bytes, at, 3..=3)?;
+/// The instance name of the record `record_index` at `at`, and the offset after
+/// it.
+fn instance_name(bytes: &[u8], at: usize, record_index: u64) -> Option<(&str, usize)> {
+    let (tag, at) = lp_ascii_strict(bytes, at, 3..=3)?;
     if !tag.bytes().all(|byte| byte.is_ascii_digit()) || View::u64_le_at(bytes, at)? != record_index
     {
         return None;
     }
-    at += 8;
-    let (_, mut at) = lp_ascii_strict(bytes, at, 0..=256)?;
+    lp_ascii_strict(bytes, at.checked_add(8)?, 0..=256)
+}
+
+/// The link name of the source document that the path of the record
+/// `record_index` at `at` ends with, and its offset.
+pub(crate) fn source_link_name(
+    bytes: &[u8],
+    at: usize,
+    record_index: u64,
+) -> Option<(String, usize)> {
+    let (_, mut at) = instance_name(bytes, at, record_index)?;
+    let at = &mut at;
+    if !flag(bytes, at)? {
+        return None;
+    }
+    let count = usize::try_from(word(bytes, at)?).ok()?;
+    if !(1..=PATH_ELEMENTS_MAX).contains(&count) {
+        return None;
+    }
+    for _ in 1..count {
+        if bytes.get(*at) == Some(&0) {
+            *at += 1;
+        } else {
+            target(bytes, at)?;
+        }
+        word(bytes, at)?;
+    }
+    let start = *at;
+    let Target::Document(reference) = target(bytes, at)? else {
+        return None;
+    };
+    let name = reference.link_name()?;
+    let name_at = (start..*at).rev().find(|&at| {
+        lp_utf16_bounded_view(bytes, at, 1..=ROLE_UNITS_MAX, Utf16Controls::Allow)
+            .is_some_and(|(text, _)| text.eq_str(name))
+    })?;
+    Some((name.to_owned(), name_at.checked_add(4)?))
+}
+
+fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<InsertCarrier> {
+    let (name, mut at) = instance_name(bytes, at, record_index)?;
     let at = &mut at;
     let mut placed = None;
     let mut elements = 0;
@@ -263,6 +304,7 @@ fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<
             word(bytes, at)?;
         }
     }
+    let has_block = bytes.get(*at) == Some(&1);
     *at = PropertyBlock::read(bytes, *at)?.end();
     let mut last_flag = false;
     for _ in 0..members.flags() {
@@ -276,17 +318,24 @@ fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<
     }
     guid(bytes, at)?;
     let occurrence_key = guid(bytes, at)?;
+    let mut has_plain_metadata = true;
     if members.names_metadata() {
-        let Reference::CrossSegment { .. } = take_reference(bytes, at)? else {
+        let Reference::CrossSegment {
+            target,
+            inline_type_guid,
+            ..
+        } = take_reference(bytes, at)?
+        else {
             return None;
         };
+        has_plain_metadata = target != 0 && inline_type_guid.is_none();
     }
     if members != Members::Bare && flag(bytes, at)? {
         return None;
     }
     let has_proven_path = elements == 1 && placed.is_some();
     let repeated = target(bytes, at)?;
-    if !repeated.names_component() || placed.is_some_and(|placed| !placed.same(&repeated)) {
+    if placed.is_some_and(|placed| !placed.same(&repeated)) {
         return None;
     }
     let placement = placement(bytes, at)?;
@@ -304,13 +353,20 @@ fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<
     if flag(bytes, at)? {
         return None;
     }
-    let (owner, _) = take_reference(bytes, at)?.into_local()?;
+    let (owner, owner_type) = take_reference(bytes, at)?.into_local()?;
     let ends_at_header = crate::metastream::indexed_record_header_at(bytes, *at).is_some();
     (owner != 0 && ends_at_header).then(|| InsertCarrier {
         role: role.to_string(),
         role_offset,
         occurrence_key,
         placement,
-        is_proven: matches!(repeated, Target::Occurrence(_)) && has_proven_path && !last_flag,
+        is_proven: matches!(repeated, Target::Occurrence(_))
+            && repeated.names_component()
+            && has_proven_path
+            && name.is_empty()
+            && has_block
+            && !last_flag
+            && has_plain_metadata
+            && owner_type.is_none(),
     })
 }

@@ -7912,6 +7912,21 @@ Parsed by:
 | 48 | 1 | `presence` | `u8` | little | spec | `u8 1` at offset 48 |
 | 49 | 128 | `transform` | `f64[16]` | little | spec | the transform at offset 49 |
 
+## `component_insert_prologue_end`
+
+Spec §3.1 · layout: byte offsets · size: 207 B
+
+Offsets are relative to the matrix of the scope. The reference count follows the record.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_constructions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 128 | `transform` | `f64[16]` | little | spec | a row-major rigid transform of 16 little-endian f64 values |
+| 128 | 76 | `null_guid` | `bytes[76]` | little | spec | LP-UTF16 null GUID `00000000-0000-0000-0000-000000000000` |
+| 204 | 3 | `zero_after_null_guid` | `bytes[3]` | little | spec | three zero bytes |
+
 ## `component_insert_grouped_identity_carrier`
 
 Spec §3.1 · layout: byte offsets · size: 695 B

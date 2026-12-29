@@ -224,7 +224,12 @@ fn component_insert_construction(
 ) -> Option<(DesignComponentInsertConstruction, bool)> {
     let relation = insert_relation(bytes, records, scope)?;
     let carrier_record_index = u32::try_from(relation.step.carrier.0).ok()?;
-    let carrier_at = unique_indexed_record_before(records, carrier_record_index, relation.at)?;
+    let offsets = records.offsets(carrier_record_index);
+    let headers = &offsets[..offsets.partition_point(|offset| *offset < relation.at)];
+    let only = match headers {
+        [at] => Some(*at),
+        _ => None,
+    };
     let relation_record_index = *scope.reference_members().values().next()?;
     let scope_matrix = |carrier_offset| {
         prologue
@@ -234,18 +239,16 @@ fn component_insert_construction(
                 carrier_offset,
             })
     };
-    let Some(carrier) = insert_carrier(
-        bytes,
-        carrier_at,
-        u64::from(carrier_record_index),
-        occurrence_base,
-    ) else {
-        let (role, role_offset, matrix_at) = role_beside_matrix(
+    let Some(carrier) = only
+        .and_then(|at| insert_carrier(bytes, at, u64::from(carrier_record_index), occurrence_base))
+    else {
+        let (role, role_offset, matrix_at) = role_without_members(
             bytes,
-            carrier_at,
+            *headers.first()?,
             relation.at,
             carrier_record_index,
-            prologue.matrix?.value,
+            prologue.matrix.map(|matrix| matrix.value),
+            only.is_some(),
         )?;
         let construction = DesignComponentInsertConstruction {
             relation_record_index,
@@ -254,7 +257,7 @@ fn component_insert_construction(
             neutron_role: role,
             neutron_role_offset: u64_from_index(role_offset),
             occurrence_key: None,
-            placement: scope_matrix(Some(u64_from_index(matrix_at))),
+            placement: scope_matrix(matrix_at.map(u64_from_index)),
             current: None,
         };
         return Some((construction, false));
@@ -307,23 +310,42 @@ fn read_unflagged_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option
     })
 }
 
-/// The role of a carrier without a member list that fits, which stores a matrix
-/// equal to `transform`, with the offsets of both.
-fn role_beside_matrix(
+/// The role of a carrier without a member list that fits, with its offset: the
+/// one beside a matrix equal to `transform`, with the offset of that matrix,
+/// else the link name of its source document. Only the role after a matrix is
+/// read when several headers have the record index of the carrier.
+fn role_without_members(
     bytes: &[u8],
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-    transform: SketchPlacementMatrix,
-) -> Option<(String, usize, usize)> {
-    role_led_carrier(
+    transform: Option<SketchPlacementMatrix>,
+    is_only_header: bool,
+) -> Option<(String, usize, Option<usize>)> {
+    let after_matrix =
+        transform.and_then(|it| matrix_led_carrier(bytes, carrier_at, relation_at, it));
+    if after_matrix.is_none() && !is_only_header {
+        return None;
+    }
+    let beside = after_matrix.or_else(|| {
+        role_led_carrier(
+            bytes,
+            carrier_at,
+            relation_at,
+            carrier_record_index,
+            transform?,
+        )
+    });
+    if let Some((role, role_at, matrix_at)) = beside {
+        return Some((role, role_at, Some(matrix_at)));
+    }
+    let bytes = bytes.get(..relation_at)?;
+    let (role, role_at) = crate::xref::insert_carrier::source_link_name(
         bytes,
         carrier_at,
-        relation_at,
-        carrier_record_index,
-        transform,
-    )
-    .or_else(|| matrix_led_carrier(bytes, carrier_at, relation_at, transform))
+        carrier_record_index.into(),
+    )?;
+    Some((role, role_at, None))
 }
 
 /// The role that follows a matrix equal to `transform`.
@@ -659,16 +681,4 @@ fn unique_pattern_occurrence<'a>(
             && occurrence.transform().map(|frame| frame.offset) == Some(frame.transform.offset)
             && occurrence.occurrence_ordinal() == ordinal
     }))
-}
-
-fn unique_indexed_record_before(
-    records: &IndexedRecordOffsets,
-    record_index: u32,
-    end: usize,
-) -> Option<usize> {
-    let offsets = records.offsets(record_index);
-    let [at] = &offsets[..offsets.partition_point(|offset| *offset < end)] else {
-        return None;
-    };
-    Some(*at)
 }
