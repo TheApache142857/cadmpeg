@@ -18,8 +18,7 @@ pub(super) fn validate_sketch_placements(ctx: &Ctx<'_, '_>, findings: &mut Vec<F
         .design_types
         .iter()
         .filter(|registration| {
-            registration.is_registered_as(("5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF", 4, "Geometry"))
-                && registration.has_base("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081")
+            design::decode::sketch::SketchCollectionVersion::of(registration).is_some()
         })
         .flat_map(|registration| {
             registration

@@ -134,6 +134,7 @@ mod merged_history_rows;
 mod mesh_current_bodies;
 mod modeling_history_slice;
 mod occurrence_appearances;
+mod older_sketch_containers;
 mod optional_payloads;
 mod patch_session;
 mod pcurve_uv_offset;

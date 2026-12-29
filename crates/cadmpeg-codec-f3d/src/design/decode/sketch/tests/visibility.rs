@@ -36,6 +36,18 @@ fn assert_single_loss(
     assert!(losses[0].message.contains(subject), "{}", losses[0].message);
 }
 
+/// The losses other than the one assumed loss that each stream with an older
+/// container or a version 3 member charges.
+#[track_caller]
+fn past_the_assumed_version(
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let assumed = crate::loss::F3dLossCode::SketchContainerVersionAssumed.kind();
+    let (assumed, others): (Vec<_>, _) = losses.into_iter().partition(|loss| loss.code == assumed);
+    assert_eq!(assumed.len(), 1, "{assumed:?}");
+    others
+}
+
 fn decode_with_given_up(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
@@ -682,11 +694,25 @@ fn an_unnamed_container_of_each_version_reads_the_member_that_its_version_lays_o
             };
             assert_eq!(visibility.stream_ordinal.get(), ordinal);
             assert!(visibility.visible);
-            assert!(losses.iter().all(|loss| {
+            assert!(past_the_assumed_version(losses).iter().all(|loss| {
                 loss.code != crate::loss::F3dLossCode::SketchContainerUndecoded.kind()
             }));
         }
     }
+}
+
+#[test]
+fn a_named_container_reads_a_member_of_version_3() {
+    let (mut bytes, mut metadata) = visibility_stream();
+    let mut listed = listed_member(None, 0, 1, "Outline");
+    listed[4..7].copy_from_slice(b"257");
+    bytes.truncate(bytes.len() - member(1, 1).len());
+    bytes.extend_from_slice(&listed);
+    metadata.types[1].version = 3;
+    let (visibilities, losses) = decode_with_losses(&bytes, &metadata);
+    assert_eq!(visibilities.len(), 1);
+    assert_eq!(visibilities[0].1.stream_ordinal.get(), 5);
+    assert!(past_the_assumed_version(losses).is_empty());
 }
 
 #[test]
@@ -715,6 +741,7 @@ fn a_listed_sketch_belongs_to_the_one_collection_that_lists_it() {
                 .map(std::num::NonZeroU64::get),
             bound
         );
+        let losses = past_the_assumed_version(losses);
         assert_eq!(losses.len(), conflicts, "{losses:?}");
         assert!(losses
             .iter()
@@ -733,6 +760,25 @@ fn a_listed_sketch_of_a_folder_belongs_to_the_collection_of_the_folder() {
             .ordinal_collection
             .map(std::num::NonZeroU64::get),
         Some(300)
+    );
+}
+
+#[test]
+fn a_folder_that_two_collections_list_keeps_its_listed_sketch_in_its_parent() {
+    let (mut bytes, mut metadata) = listed_stream(&[(300, &[500]), (400, &[500])]);
+    append_folder(&mut bytes, &mut metadata, "", 0, 8);
+    let (visibilities, losses) = decode_with_losses(&bytes, &metadata);
+    assert_eq!(
+        visibilities[0]
+            .1
+            .ordinal_collection
+            .map(std::num::NonZeroU64::get),
+        Some(300)
+    );
+    let conflict = crate::loss::F3dLossCode::SketchMembershipConflict.kind();
+    assert_eq!(
+        losses.iter().filter(|loss| loss.code == conflict).count(),
+        1
     );
 }
 

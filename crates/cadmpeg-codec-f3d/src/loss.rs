@@ -151,6 +151,12 @@ pub(crate) enum F3dLossCode {
     SketchFixedLineAssumed,
     SketchFixedArcAssumed,
     SketchOriginAssumed,
+    /// Sketch containers of a type version before 18, or with a version 3 Geometry
+    /// member, are read in the layout that the version is assumed to select.
+    SketchContainerVersionAssumed,
+    /// A Sketch feature stores a label and its sketch another name; the label is
+    /// taken as the name of the feature.
+    SketchFeatureLabelAssumed,
     SketchPlacementUnitAssumed,
     SketchOffsetOneOperandAssumed,
     ChamferEdgeRoleAssumed,
@@ -1176,6 +1182,8 @@ impl F3dLossCode {
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::SketchFixedArcAssumed => "sketch.fixed-arc-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
+            Self::SketchContainerVersionAssumed => "sketch.container-version-assumed",
+            Self::SketchFeatureLabelAssumed => "sketch.feature-label-assumed",
             Self::SketchPlacementUnitAssumed => "sketch.placement-unit-assumed",
             Self::SketchOffsetOneOperandAssumed => "sketch.offset-one-operand-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
@@ -2485,6 +2493,8 @@ impl F3dLossCode {
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
             | Self::SketchOriginAssumed
+            | Self::SketchContainerVersionAssumed
+            | Self::SketchFeatureLabelAssumed
             | Self::SketchPlacementUnitAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
@@ -3300,6 +3310,7 @@ impl F3dLossCode {
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
             | Self::SketchOriginAssumed
+            | Self::SketchFeatureLabelAssumed
             | Self::SketchPlacementUnitAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
@@ -3977,6 +3988,7 @@ impl F3dLossCode {
             | Self::SketchFolderUnprojected
             | Self::SketchContainerHeaderUnrecognized
             | Self::SketchContainerUndecoded
+            | Self::SketchContainerVersionAssumed
             | Self::SketchOwnerConflict
             | Self::SketchRelationOwnerUnresolved
             | Self::SketchGeometryGroupMemberUnlisted

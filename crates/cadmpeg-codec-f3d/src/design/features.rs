@@ -82,14 +82,28 @@ pub(crate) fn read<'a>(
                     sketch: None,
                 });
             }
+            let sketch_name = placement.and_then(|placement| placement.display_name.as_deref());
+            let label = scope
+                .label
+                .as_ref()
+                .map(|label| label.value.as_str())
+                .filter(|label| !label.trim().is_empty());
+            if let (Some(sketch_name), Some(label)) = (sketch_name, label) {
+                if sketch_name != label {
+                    losses.push(F3dLossCode::SketchFeatureLabelAssumed.note(format!(
+                        "Sketch scope {} stores a label and its sketch another name; the label is taken as the name of the feature, and the name of the sketch is kept as a setting of the sketch.",
+                        scope.id
+                    )));
+                }
+            }
             Some(Feature {
                 scope,
                 id: neutral_feature_id(scope),
                 ordinal,
-                name: placement
-                    .filter(|_| scope.label.is_none())
-                    .and_then(|placement| placement.display_name.clone())
-                    .unwrap_or_else(|| name(scope, losses)),
+                name: label
+                    .filter(|_| sketch_name.is_some())
+                    .or(sketch_name)
+                    .map_or_else(|| name(scope, losses), str::to_owned),
                 suppressed: suppressed(scope, losses),
                 sketch: placement.map(|placement| {
                     (

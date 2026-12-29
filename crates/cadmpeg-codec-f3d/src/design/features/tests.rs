@@ -57,17 +57,34 @@ fn a_sketch_takes_the_display_name_of_the_placement_that_names_its_scope() {
     assert_eq!(other.sketch, None);
     assert_ne!(other.name, "Mounting holes");
 
-    scopes[0].label = Some(cadmpeg_f3d_native::records::identity::Located {
-        value: "Lid".to_owned(),
-        offset: Default::default(),
-    });
-    let labeled = read(
-        &scopes,
-        &ordinals(&scopes, &timelines),
-        std::slice::from_ref(&placement),
-        &mut Vec::new(),
-    );
-    assert_eq!(labeled[0].name, "Lid");
+    for (label, name, assumed) in [
+        ("Lid", "Lid", 1),
+        ("Mounting holes", "Mounting holes", 0),
+        ("  ", "Mounting holes", 0),
+    ] {
+        scopes[0].label = Some(cadmpeg_f3d_native::records::identity::Located {
+            value: label.to_owned(),
+            offset: Default::default(),
+        });
+        let mut losses = Vec::new();
+        let labeled = read(
+            &scopes,
+            &ordinals(&scopes, &timelines),
+            std::slice::from_ref(&placement),
+            &mut losses,
+        );
+        assert_eq!(labeled[0].name, name);
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| {
+                    loss.code == crate::loss::F3dLossCode::SketchFeatureLabelAssumed.kind()
+                })
+                .count(),
+            assumed,
+            "{label:?}"
+        );
+    }
 }
 
 #[test]

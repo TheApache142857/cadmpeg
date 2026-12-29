@@ -21,10 +21,11 @@ use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::bytes::take_reference;
 use cadmpeg_f3d_native::native::F3dNative;
 
-use super::sketch::{is_collection_block, SKETCH_CONTAINER_TYPE_GUID};
+use super::sketch::{
+    is_collection_block, is_unnamed_container, SketchCollectionVersion,
+    SKETCH_COLLECTION_TYPE_GUID, SKETCH_CONTAINER_TYPE_GUID,
+};
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
-
-const COLLECTION_GUID: &str = "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF";
 
 #[derive(Debug)]
 enum OwnerError {
@@ -64,7 +65,7 @@ struct Collection {
 fn parse_collection(
     ctx: &DecodeContext<'_>,
     mut view: View<'_>,
-    version: u32,
+    version: SketchCollectionVersion,
 ) -> Result<Collection, OwnerError> {
     let whole = view;
     view.req_take(prefix::ZERO_RUN)?;
@@ -77,7 +78,7 @@ fn parse_collection(
     }
     let properties = PropertyBlock::read(view.unread(), 0).ok_or_else(|| invalid(view))?;
     view.req_take(properties.end())?;
-    if version == 3 {
+    if version == SketchCollectionVersion::V3 {
         view.req_take(legacy::LEN)?;
     }
     let declared = view.req_u32_le()?;
@@ -98,7 +99,9 @@ fn parse_collection(
         let typed = match inline_type {
             None => false,
             Some(guid) => {
-                if version != 3 || !guid.eq_ignore_ascii_case(SKETCH_CONTAINER_TYPE_GUID) {
+                if version != SketchCollectionVersion::V3
+                    || !guid.eq_ignore_ascii_case(SKETCH_CONTAINER_TYPE_GUID)
+                {
                     return Err(invalid(view));
                 }
                 true
@@ -158,7 +161,7 @@ pub(crate) fn read(
             scan,
             &entry.name,
             &meta,
-            COLLECTION_GUID,
+            SKETCH_COLLECTION_TYPE_GUID,
             "sketch owner collection",
         )?;
         let mut entities = BTreeMap::new();
@@ -170,18 +173,13 @@ pub(crate) fn read(
             )));
         }
         for frame in typed.frames {
-            if ![3, 4].contains(&frame.design_type.version)
-                || frame.design_type.module != "Geometry"
-                || !frame
-                    .design_type
-                    .has_base("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081")
-            {
+            let Some(version) = SketchCollectionVersion::of(frame.design_type) else {
                 continue;
-            }
+            };
             let frame_view = view
                 .child(frame.start, frame.end)
                 .ok_or_else(|| CodecError::malformed("invalid sketch collection extent"))?;
-            let collection = match parse_collection(ctx, frame_view, frame.design_type.version) {
+            let collection = match parse_collection(ctx, frame_view, version) {
                 Ok(collection) => collection,
                 Err(OwnerError::Framing) => {
                     losses.push(F3dLossCode::SketchOwnerUnresolved.note(
@@ -216,13 +214,21 @@ pub(crate) fn read(
                 .entry(member)
                 .or_insert_with(|| Some(design_root(components.streams.get(&stream))));
         }
+        let versions = meta.typed_versions(SKETCH_CONTAINER_TYPE_GUID);
         for placement in native.design_sketch_placements.iter().filter(|placement| {
             cadmpeg_f3d_native::ids::native_stream(&placement.id) == Some(stream.as_str())
         }) {
             let id = crate::record_ids::neutral_sketch_id(placement);
+            let entity = placement.entity_id.suffix();
+            let unnamed = versions
+                .get(&entity)
+                .copied()
+                .flatten()
+                .is_some_and(is_unnamed_container);
             let owner = placement_owner(
                 placement.visibility,
-                placement.entity_id.suffix(),
+                unnamed,
+                entity,
                 &collection_owners,
                 &entities,
             );
@@ -244,17 +250,21 @@ fn design_root(stream: Option<&super::components::StreamComponents>) -> ProductD
         )
 }
 
+/// The component of a sketch: the owner of its ordinal collection. A sketch
+/// without a read visibility, and an `unnamed` one without an ordinal
+/// collection, take the component of the collections that list them.
 fn placement_owner<'a>(
     visibility: Option<cadmpeg_f3d_native::records::sketch_placement::DesignSketchVisibility>,
+    unnamed: bool,
     entity: u64,
     collection_owners: &'a BTreeMap<u64, Option<ProductDefinitionId>>,
     entities: &'a BTreeMap<u64, Option<ProductDefinitionId>>,
 ) -> Option<&'a Option<ProductDefinitionId>> {
-    match visibility {
-        Some(visibility) => visibility
-            .ordinal_collection
-            .and_then(|collection| collection_owners.get(&collection.get())),
-        None => entities.get(&entity),
+    let collection = visibility.and_then(|visibility| visibility.ordinal_collection);
+    match collection {
+        Some(collection) => collection_owners.get(&collection.get()),
+        None if visibility.is_none() || unnamed => entities.get(&entity),
+        None => None,
     }
 }
 

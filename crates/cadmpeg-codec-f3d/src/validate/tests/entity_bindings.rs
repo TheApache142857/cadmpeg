@@ -79,7 +79,7 @@ fn placement_native(
 ) -> cadmpeg_f3d_native::native::F3dNative {
     let mut native = cadmpeg_f3d_native::native::F3dNative::default();
     if placement.visibility.is_some() {
-        add_ordinal_collection_types(&mut native);
+        add_ordinal_collection_types(&mut native, 4);
         native
             .design_entity_headers
             .push(validation_entity_header(Vec::new()));
@@ -88,7 +88,7 @@ fn placement_native(
     native
 }
 
-fn add_ordinal_collection_types(native: &mut cadmpeg_f3d_native::native::F3dNative) {
+fn add_ordinal_collection_types(native: &mut cadmpeg_f3d_native::native::F3dNative, version: u32) {
     use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
     native.design_types.push(
         SegmentType::try_new(
@@ -107,7 +107,7 @@ fn add_ordinal_collection_types(native: &mut cadmpeg_f3d_native::native::F3dNati
                         .unwrap(),
                     offset: 44,
                 },
-                version: 4,
+                version,
                 version_offset: 80,
                 module: "Geometry".into(),
                 entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
@@ -117,6 +117,22 @@ fn add_ordinal_collection_types(native: &mut cadmpeg_f3d_native::native::F3dNati
         )
         .unwrap(),
     );
+}
+
+#[test]
+fn a_sketch_names_a_collection_of_a_version_that_the_decoder_reads() {
+    for (version, invalid) in [(2, 1), (3, 0), (4, 0), (5, 1)] {
+        let mut native = placement_native(validation_placement(None, Some(1), true));
+        native.design_types.clear();
+        add_ordinal_collection_types(&mut native, version);
+        crate::test_support::with_decode_context(|ctx| {
+            let ir = cadmpeg_ir::document::CadIr::empty();
+            let ctx = super::validation_ctx(&ir, &native, ctx);
+            let mut findings = Vec::new();
+            super::super::sketches::validate_sketch_placements(&ctx, &mut findings);
+            assert_eq!(findings.len(), invalid, "version {version}: {findings:?}");
+        });
+    }
 }
 
 #[test]
