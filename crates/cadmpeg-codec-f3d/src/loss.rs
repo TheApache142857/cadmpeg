@@ -4281,6 +4281,8 @@ mod tests {
                 "sketch.fixed-line-assumed",
                 "sketch.fixed-arc-assumed",
                 "sketch.origin-assumed",
+                "sketch.container-version-assumed",
+                "sketch.feature-label-assumed",
                 "sketch.placement-unit-assumed",
                 "sketch.offset-one-operand-assumed",
                 "feature.chamfer-edge-role-assumed",
