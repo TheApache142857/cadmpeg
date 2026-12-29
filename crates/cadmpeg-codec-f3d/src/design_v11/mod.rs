@@ -284,6 +284,7 @@ pub(crate) fn project(
         scope_records,
         &ordinals,
         &records.design_sketch_placements,
+        &records.design_types,
         &mut Vec::new(),
     );
     joint::motion_suppression(&mut stored, &records.design_joint_motions, losses);

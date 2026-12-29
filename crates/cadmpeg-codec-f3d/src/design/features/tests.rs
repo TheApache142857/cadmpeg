@@ -41,6 +41,7 @@ fn a_sketch_takes_the_display_name_of_the_placement_that_names_its_scope() {
         &scopes,
         &ordinals(&scopes, &timelines),
         std::slice::from_ref(&placement),
+        &[],
         &mut Vec::new(),
     );
     let [named, other] = features.as_slice() else {
@@ -57,11 +58,23 @@ fn a_sketch_takes_the_display_name_of_the_placement_that_names_its_scope() {
     assert_eq!(other.sketch, None);
     assert_ne!(other.name, "Mounting holes");
 
-    for (label, name, assumed) in [
-        ("Lid", "Lid", 1),
-        ("Mounting holes", "Mounting holes", 0),
-        ("  ", "Mounting holes", 0),
+    for (version, label, name, assumed) in [
+        (17, "Lid", "Lid", 1),
+        (17, "Mounting holes", "Mounting holes", 0),
+        (17, "  ", "Mounting holes", 0),
+        (18, "Lid", "Mounting holes", 0),
     ] {
+        let mut container = crate::test_support::origin_types::other_type_row(
+            "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
+            35,
+        );
+        container.set_type_guid(
+            "44A64366-4BD3-4B24-881A-F94C206E8F2D"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+        );
+        container.set_version(version);
         scopes[0].label = Some(cadmpeg_f3d_native::records::identity::Located {
             value: label.to_owned(),
             offset: Default::default(),
@@ -71,6 +84,7 @@ fn a_sketch_takes_the_display_name_of_the_placement_that_names_its_scope() {
             &scopes,
             &ordinals(&scopes, &timelines),
             std::slice::from_ref(&placement),
+            std::slice::from_ref(&container),
             &mut losses,
         );
         assert_eq!(labeled[0].name, name);
@@ -99,6 +113,7 @@ fn a_stream_without_an_order_states_no_feature() {
     let features = read(
         &scopes,
         &ordinals(&scopes, &timelines),
+        &[],
         &[],
         &mut Vec::new(),
     );
@@ -134,6 +149,7 @@ fn the_active_row_supplies_the_suppression_that_the_records_do_not_store() {
             &scopes,
             &ordinals(&scopes, &timelines),
             &[],
+            &[],
             &mut Vec::new(),
         );
         assert_eq!(
@@ -147,7 +163,13 @@ fn named(scope: DesignParameterScope) -> (String, bool) {
     let scopes = [scope];
     let timelines = synthetic_feature_timelines(&scopes);
     let mut losses = Vec::new();
-    let features = read(&scopes, &ordinals(&scopes, &timelines), &[], &mut losses);
+    let features = read(
+        &scopes,
+        &ordinals(&scopes, &timelines),
+        &[],
+        &[],
+        &mut losses,
+    );
     let composed = losses
         .iter()
         .filter(|loss| loss.code == F3dLossCode::FeatureConstructionNameComposed.kind())

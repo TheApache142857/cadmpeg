@@ -41,6 +41,7 @@ fn names(
         scopes,
         &features::ordinals(scopes, &timelines),
         placements,
+        &[],
         &mut Vec::new(),
     );
     for feature in &mut features {

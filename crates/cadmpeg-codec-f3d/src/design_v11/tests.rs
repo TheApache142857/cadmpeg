@@ -74,6 +74,7 @@ fn documents(
         scopes,
         &crate::design::features::ordinals(scopes, timelines),
         &[],
+        &[],
         &mut Vec::new(),
     );
     let documents = crate::test_support::with_decode_context(|ctx| {

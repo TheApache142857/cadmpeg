@@ -322,6 +322,7 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
         scopes,
         &ordinals,
         &native.design_sketch_placements,
+        &native.design_types,
         &mut Vec::new(),
     )
     .into_iter()

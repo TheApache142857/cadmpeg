@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::design::decode::sketch::geometry_member::{GeometryMember, GeometryMemberLayout};
-use crate::design::decode::sketch::NAMED_SKETCH_CONTAINER_VERSION;
+use crate::design::decode::sketch::older_container::{
+    older_containers, read_listed, OlderContainer, OLDER_CONTAINER_VERSIONS, SKETCH_FRAME_TYPE_GUID,
+};
+use crate::design::decode::sketch::CURRENT_SKETCH_CONTAINER_VERSION;
 use crate::design::decode::sketch::SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID;
 use crate::design::decode::sketch::SKETCH_CONTAINER_MEMBER_TYPE_GUID;
 use crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID;
-use crate::design::decode::sketch::SKETCH_CONTAINER_VERSIONS;
-use crate::design::decode::sketch::SKETCH_FRAME_TYPE_GUID;
+use crate::design::decode::sketch::{
+    decode_sketch_member_display_name, decode_sketch_visibility_member,
+};
 use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH;
 
 pub(super) const ENTITY_SUFFIX: u64 = 201;
@@ -70,17 +73,13 @@ fn decode_with_given_up(
     )
     .unwrap()
     .into_iter()
-    .map(|row| (row.entity, row.visibility))
+    .map(|(entity, visibility, _)| (entity, visibility))
     .collect();
     (visibilities, losses, given_up)
 }
 
-fn contained(bytes: &[u8]) -> Option<GeometryMember<'_>> {
-    GeometryMember::read(bytes, 0, ENTITY_SUFFIX, GeometryMemberLayout::Contained)
-}
-
-fn listed(bytes: &[u8]) -> Option<GeometryMember<'_>> {
-    GeometryMember::read(bytes, 0, ENTITY_SUFFIX, GeometryMemberLayout::Listed)
+fn listed(bytes: &[u8]) -> Option<OlderContainer> {
+    read_listed(bytes, 0, ENTITY_SUFFIX)
 }
 
 /// A member of type version 3 that lists the records 210 and 211.
@@ -111,9 +110,9 @@ fn push_records(bytes: &mut Vec<u8>, typed: bool) {
     bytes.push(0);
 }
 
-fn listed_records(member: &GeometryMember<'_>, bytes: &[u8]) -> Vec<u32> {
-    let records = member.records(bytes).unwrap();
-    records.into_iter().map(|record| record.value).collect()
+fn record_indices(container: &OlderContainer) -> Vec<u32> {
+    let records = container.records.iter();
+    records.map(|record| record.value).collect()
 }
 
 pub(super) fn member(stream_ordinal: u32, visible: u8) -> Vec<u8> {
@@ -444,19 +443,19 @@ fn unread_folder_charges_one_loss_for_its_sketches() {
 fn sketch_visibility_requires_plain_nonzero_local_collection_reference() {
     let valid = member(1, 1);
     for end in 36..47 {
-        assert!(contained(&valid[..end]).is_none());
+        assert!(decode_sketch_visibility_member(&valid[..end], 0, ENTITY_SUFFIX).is_none());
     }
     let mut null_target = valid.clone();
     null_target[37..45].fill(0);
-    assert!(contained(&null_target).is_none());
+    assert!(decode_sketch_visibility_member(&null_target, 0, ENTITY_SUFFIX).is_none());
     let mut cross_segment = valid.clone();
     cross_segment[46] = 1;
     cross_segment.extend_from_slice(&1u32.to_le_bytes());
-    assert!(contained(&cross_segment).is_none());
+    assert!(decode_sketch_visibility_member(&cross_segment, 0, ENTITY_SUFFIX).is_none());
     let mut typed = valid[..45].to_vec();
     crate::test_support::lp_ascii(&mut typed, SKETCH_CONTAINER_TYPE_GUID);
     typed.extend_from_slice(&[0; 2]);
-    assert!(contained(&typed).is_none());
+    assert!(decode_sketch_visibility_member(&typed, 0, ENTITY_SUFFIX).is_none());
     let (mut bytes, metadata) = visibility_stream();
     bytes.truncate(bytes.len() - 10);
     let (rows, losses) = decode_with_losses(&bytes, &metadata);
@@ -471,9 +470,9 @@ fn sketch_member_display_name_rejects_blank_and_control_characters() {
     for invalid in ["   ", "\t", "Outline\0Tail", "Line\nBreak"] {
         let mut bytes = member(1, 1);
         crate::test_support::lp_utf16(&mut bytes, invalid);
-        assert_eq!(contained(&bytes).unwrap().display_name(), None);
+        assert_eq!(decode_sketch_member_display_name(&bytes, 0), None);
         let bytes = listed_member(None, 0, 1, invalid);
-        assert_eq!(listed(&bytes).unwrap().display_name(), None);
+        assert_eq!(listed(&bytes).unwrap().display_name, None);
     }
 }
 
@@ -520,9 +519,9 @@ fn good_container_survives_a_neighbour_with_an_unrecognised_header() {
 fn a_container_that_the_decoder_does_not_read_is_reported() {
     let (bytes, metadata) = visibility_stream();
     let mut version = metadata.clone();
-    version.types[0].version = SKETCH_CONTAINER_VERSIONS.end() + 1;
+    version.types[0].version = CURRENT_SKETCH_CONTAINER_VERSION + 1;
     let mut older = metadata.clone();
-    older.types[0].version = SKETCH_CONTAINER_VERSIONS.start() - 1;
+    older.types[0].version = OLDER_CONTAINER_VERSIONS.start() - 1;
     let mut member_version = metadata.clone();
     member_version.types[1].version = 5;
     let mut repeated = metadata.clone();
@@ -572,16 +571,17 @@ fn a_listed_member_states_its_flags_and_name_after_either_owner_form() {
             for name in ["", "Outline"] {
                 let bytes = listed_member(owner_type, flag, visible, name);
                 let member = listed(&bytes).unwrap();
-                assert_eq!(member.ordinal.get(), 5);
-                assert_eq!(member.ordinal_offset, ordinal_offset);
-                assert_eq!(member.sketch_flag, flag == 1);
-                assert_eq!(member.visible, visible == 1);
-                assert_eq!(member.container, None);
+                assert!(member.listed);
+                assert_eq!(member.visibility.stream_ordinal.get(), 5);
+                assert_eq!(member.visibility.stream_ordinal_offset(), ordinal_offset);
+                assert_eq!(member.visibility.sketch_flag, flag == 1);
+                assert_eq!(member.visibility.visible, visible == 1);
+                assert_eq!(member.visibility.ordinal_collection, None);
                 assert_eq!(
-                    member.display_name().as_deref(),
+                    member.display_name.as_deref(),
                     Some(name).filter(|name| !name.is_empty())
                 );
-                assert_eq!(listed_records(&member, &bytes), [210, 211]);
+                assert_eq!(record_indices(&member), [210, 211]);
             }
         }
     }
@@ -608,19 +608,11 @@ fn a_listed_member_that_does_not_frame_is_refused() {
     let mut long_name = valid.clone();
     long_name[36..40].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(listed(&long_name).is_none());
+    assert!(listed(&listed_member(None, 0, 1, &"n".repeat(256))).is_some());
+    assert!(listed(&listed_member(None, 0, 1, &"n".repeat(257))).is_none());
     assert!(listed(&valid[..name_end]).is_none());
     let foreign = listed_member(Some(SKETCH_CONTAINER_TYPE_GUID), 0, 1, "");
     assert!(listed(&foreign).is_none());
-}
-
-#[test]
-fn a_contained_member_stores_no_inline_owner_type() {
-    let plain = member(1, 1);
-    assert!(contained(&plain).is_some());
-    let mut typed = plain[..28].to_vec();
-    crate::test_support::lp_ascii(&mut typed, SKETCH_FRAME_TYPE_GUID);
-    typed.extend_from_slice(&plain[28..]);
-    assert!(contained(&typed).is_none());
 }
 
 /// The primary record of a container of type version 16 with no relation and
@@ -681,7 +673,7 @@ fn an_unnamed_container_of_each_version_reads_the_member_that_its_version_lays_o
     let mut member = member(1, 1);
     member[4..7].copy_from_slice(b"257");
     let (contained, contained_types) = unnamed_stream(&member, 4, &[]);
-    for version in *SKETCH_CONTAINER_VERSIONS.start()..NAMED_SKETCH_CONTAINER_VERSION {
+    for version in OLDER_CONTAINER_VERSIONS {
         for (bytes, metadata, ordinal) in [
             (&listed, &listed_types, 5),
             (&contained, &contained_types, 1),
@@ -702,7 +694,7 @@ fn an_unnamed_container_of_each_version_reads_the_member_that_its_version_lays_o
 }
 
 #[test]
-fn a_named_container_reads_a_member_of_version_3() {
+fn a_current_container_with_a_member_of_version_3_stays_unread() {
     let (mut bytes, mut metadata) = visibility_stream();
     let mut listed = listed_member(None, 0, 1, "Outline");
     listed[4..7].copy_from_slice(b"257");
@@ -710,9 +702,26 @@ fn a_named_container_reads_a_member_of_version_3() {
     bytes.extend_from_slice(&listed);
     metadata.types[1].version = 3;
     let (visibilities, losses) = decode_with_losses(&bytes, &metadata);
-    assert_eq!(visibilities.len(), 1);
-    assert_eq!(visibilities[0].1.stream_ordinal.get(), 5);
-    assert!(past_the_assumed_version(losses).is_empty());
+    assert!(visibilities.is_empty());
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::SketchContainerUndecoded.kind()
+    );
+}
+
+#[test]
+fn an_older_container_with_a_name_past_the_limit_stays_unread() {
+    let mut member = listed_member(None, 0, 1, &"n".repeat(257));
+    member[4..7].copy_from_slice(b"257");
+    let (bytes, metadata) = unnamed_stream(&member, 3, &[]);
+    let (visibilities, losses) = decode_with_losses(&bytes, &metadata);
+    assert!(visibilities.is_empty());
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::SketchContainerUndecoded.kind()
+    );
 }
 
 #[test]
@@ -795,30 +804,38 @@ fn an_unnamed_container_needs_its_second_record() {
     );
 }
 
+/// `collection_stream_version` with the property block of the last collection
+/// replaced by an empty one.
+fn with_an_empty_block(
+    mut bytes: Vec<u8>,
+    metadata: crate::metastream::MetaStream,
+) -> (Vec<u8>, crate::metastream::MetaStream) {
+    let block = usize::try_from(metadata.records.last().unwrap().bulk_offset).unwrap()
+        + crate::layout::sketch_ordinal_collection_prefix::LEN;
+    let properties =
+        cadmpeg_f3d_native::bytes::property_block::PropertyBlock::read(&bytes, block).unwrap();
+    assert_eq!(properties.count(), 1);
+    let end = properties.end();
+    bytes.splice(block..end, [0]);
+    (bytes, metadata)
+}
+
 #[test]
-fn a_collection_without_members_can_store_an_empty_property_block() {
-    for (version, members, given_up_records) in [
-        (3, [].as_slice(), 0),
-        (4, [].as_slice(), 0),
-        (3, [ENTITY_SUFFIX].as_slice(), 1),
-        (4, [ENTITY_SUFFIX].as_slice(), 1),
-    ] {
-        let (mut bytes, metadata) =
-            collection_stream_version(300, &[(300, &[ENTITY_SUFFIX]), (301, members)], version);
-        let block = usize::try_from(metadata.records.last().unwrap().bulk_offset).unwrap()
-            + crate::layout::sketch_ordinal_collection_prefix::LEN;
-        let properties =
-            cadmpeg_f3d_native::bytes::property_block::PropertyBlock::read(&bytes, block).unwrap();
-        assert_eq!(properties.count(), 1);
-        let end = properties.end();
-        bytes.splice(block..end, [0]);
-        let (visibilities, _, given_up) = decode_with_given_up(&bytes, &metadata);
+fn an_older_stream_can_store_a_memberless_collection_with_an_empty_property_block() {
+    for (members, given_up_records) in [([].as_slice(), 0), ([ENTITY_SUFFIX].as_slice(), 1)] {
+        let (bytes, metadata) = listed_stream(&[(300, &[ENTITY_SUFFIX]), (301, members)]);
+        let (bytes, metadata) = with_an_empty_block(bytes, metadata);
+        let (visibilities, losses, given_up) = decode_with_given_up(&bytes, &metadata);
         assert_eq!(visibilities.len(), 1);
-        assert_eq!(
-            given_up.len(),
-            given_up_records,
-            "version {version}: {given_up:?}"
-        );
+        assert_eq!(given_up.len(), given_up_records, "{given_up:?}");
+        assert!(past_the_assumed_version(losses).is_empty());
+    }
+    for version in [3, 4] {
+        let (bytes, metadata) =
+            collection_stream_version(300, &[(300, &[ENTITY_SUFFIX]), (301, &[])], version);
+        let (bytes, metadata) = with_an_empty_block(bytes, metadata);
+        let (_, _, given_up) = decode_with_given_up(&bytes, &metadata);
+        assert_eq!(given_up.len(), 1, "version {version}: {given_up:?}");
     }
 }
 
@@ -832,20 +849,14 @@ fn a_container_lists_the_records_that_follow_the_name_of_its_member() {
         for (member, version) in [(&mut listed, 3), (&mut contained, 4)] {
             member[4..7].copy_from_slice(b"257");
             let (bytes, metadata) = unnamed_stream(member, version, &[]);
-            let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-            let run = crate::design::decode::sketch::registered_sketch_member_run(
-                &bytes,
-                0,
-                u32::try_from(ENTITY_SUFFIX).unwrap(),
-                &records,
-                &metadata,
-            )
-            .unwrap();
+            let frames =
+                crate::design::decode::meta::design_primary_frames(&bytes, &metadata).unwrap();
+            let offsets = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+            let containers = older_containers(&bytes, &metadata, &frames, &offsets);
             assert_eq!(
-                run.into_iter()
-                    .map(|record| record.value)
-                    .collect::<Vec<_>>(),
-                [210, 211]
+                record_indices(&containers[&ENTITY_SUFFIX]),
+                [210, 211],
+                "version {version}, name {name:?}"
             );
         }
     }

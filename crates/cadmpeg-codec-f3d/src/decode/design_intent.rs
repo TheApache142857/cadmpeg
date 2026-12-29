@@ -1559,6 +1559,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &design.design_parameter_scopes,
         &ordinals,
         &design.design_sketch_placements,
+        &prereqs.design_types,
         &mut losses,
     );
     design.parameters = crate::design::parameters::read(
@@ -1663,6 +1664,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         scopes_ref,
         &crate::design::features::ordinals(scopes_ref, timelines),
         &design.design_sketch_placements,
+        &prereqs.design_types,
         &mut Vec::new(),
     );
     let sketch_placements = &design.design_sketch_placements;

@@ -284,7 +284,7 @@ fn a_canvas_and_a_decal_take_the_names_of_their_image_records() {
         let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
         let ordinals = crate::design::features::ordinals(&scopes, &timelines);
         let mut losses = Vec::new();
-        let mut features = crate::design::features::read(&scopes, &ordinals, &[], &mut losses);
+        let mut features = crate::design::features::read(&scopes, &ordinals, &[], &[], &mut losses);
         super::names(&mut features, canvases, decals, &mut losses);
         let names = features
             .into_iter()

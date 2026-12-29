@@ -69,11 +69,13 @@ use cadmpeg_ir::unknown::part::Cause;
 use std::collections::{HashMap, HashSet};
 
 mod collection;
-mod geometry_member;
+mod older_container;
 
 pub(crate) use collection::SketchCollectionVersion;
 pub(in crate::design::decode) use collection::SKETCH_COLLECTION_TYPE_GUID;
-use geometry_member::{GeometryMember, GeometryMemberLayout};
+pub(super) use older_container::is_older_container;
+pub(crate) use older_container::older_container_entities;
+use older_container::older_containers;
 
 #[cfg(test)]
 use super::meta::design_primary_frames;
@@ -121,7 +123,7 @@ pub(crate) fn decode_sketch_placements(
             continue;
         };
         let frames = scan_design_primary_frames(scan, &entry.name, &metadata)?;
-        for row in decode_sketch_visibilities_with_frames(
+        for (entity_suffix, visibility, display_name) in decode_sketch_visibilities_with_frames(
             bytes,
             &metadata,
             &entry.name,
@@ -130,7 +132,6 @@ pub(crate) fn decode_sketch_placements(
             losses,
             given_up,
         )? {
-            let entity_suffix = row.entity;
             if visibilities.contains_key(&(key.as_str(), entity_suffix)) {
                 super::record::recover::<()>(
                     Err(crate::design::text::malformed_design(format_args!(
@@ -148,8 +149,8 @@ pub(crate) fn decode_sketch_placements(
                 continue;
             }
 
-            visibilities.insert((key.as_str(), entity_suffix), row.visibility);
-            if let Some(name) = row.display_name {
+            visibilities.insert((key.as_str(), entity_suffix), visibility);
+            if let Some(name) = display_name {
                 display_names.insert((key.as_str(), entity_suffix), name);
             }
         }
@@ -295,45 +296,18 @@ pub(crate) fn decode_sketch_placements(
     Ok(out)
 }
 
-const SKETCH_CONTAINER_VERSIONS: std::ops::RangeInclusive<u32> = 9..=18;
-/// The version whose primary record stores the entity name.
-const NAMED_SKETCH_CONTAINER_VERSION: u32 = 18;
-
-/// Whether a sketch container of this type version stores no entity name.
-pub(super) fn is_unnamed_container(version: u32) -> bool {
-    SKETCH_CONTAINER_VERSIONS.contains(&version) && version != NAMED_SKETCH_CONTAINER_VERSION
-}
-
+const CURRENT_SKETCH_CONTAINER_VERSION: u32 = 18;
 const SKETCH_CONTAINER_MEMBER_TYPE_GUID: &str = "37AD519C-AFB3-4CE2-9E6D-E3269FC6CDB9";
 const SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID: &str = "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081";
-const SKETCH_FRAME_TYPE_GUID: &str = "F47A46FB-DA27-4AFA-8A72-1B38FA596E23";
+const SKETCH_CONTAINER_MEMBER_VERSION: u32 = 4;
 
-struct SketchContainerRow {
-    entity: u64,
-    visibility: DesignSketchVisibility,
-    display_name: Option<String>,
-    layout: GeometryMemberLayout,
-    unnamed: bool,
-}
-
-fn geometry_member_layout(
-    metadata: &crate::metastream::MetaStream,
-    class_tag: &str,
-) -> Option<GeometryMemberLayout> {
-    let (_, row) = metadata.tagged_type(class_tag)?;
-    (row.is_type(SKETCH_CONTAINER_MEMBER_TYPE_GUID)
-        && row.module == "Geometry"
-        && row.has_base(SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID))
-    .then(|| GeometryMemberLayout::new(row.version))
-    .flatten()
-}
+type SketchContainerRow = (u64, DesignSketchVisibility, Option<String>);
 
 fn sketch_container_row(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
     frame: &super::meta::TypedPrimaryFrame<'_>,
     offsets: &IndexedRecordOffsets,
-    second_records: &HashMap<u64, usize>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<SketchContainerRow>, CodecError> {
     frame.require_registration(
@@ -341,35 +315,32 @@ fn sketch_container_row(
         DESIGN_MODULE_SKETCH,
         SKETCH_CONTAINER_MEMBER_TYPE_GUID,
     )?;
-    let entity_suffix = frame.entity_id;
-    let unnamed = is_unnamed_container(frame.design_type.version);
-    let member_at = if unnamed {
-        second_records.get(&entity_suffix).copied()
-    } else {
-        let Some(NamedEntityHeader {
-            entity_id,
-            end: header_end,
-            ..
-        }) = (match parse_settled_entity_header(&bytes[..frame.end], frame.start) {
-            Some(header) => Some(header),
-            None => parse_genesis_entity_header(&bytes[..frame.end], frame.start),
-        })
-        else {
-            losses.push(F3dLossCode::SketchContainerHeaderUnrecognized.note(format!(
-            "sketch container {} has an entity header of no recognised form; its visibility and name stay unread",
+    let Some(NamedEntityHeader {
+        entity_id,
+        end: header_end,
+        ..
+    }) = (match parse_settled_entity_header(&bytes[..frame.end], frame.start) {
+        Some(header) => Some(header),
+        None => parse_genesis_entity_header(&bytes[..frame.end], frame.start),
+    })
+    else {
+        losses.push(F3dLossCode::SketchContainerHeaderUnrecognized.note(format!(
+        "sketch container {} has an entity header of no recognised form; its visibility and name stay unread",
+        frame.entity_id
+    )));
+        return Ok(None);
+    };
+    let entity_suffix = entity_id.suffix();
+    if entity_suffix != frame.entity_id {
+        return Err(crate::design::text::malformed_design(format_args!(
+            "F3D sketch container {} disagrees with its entity header {entity_suffix}",
             frame.entity_id
         )));
-            return Ok(None);
-        };
-        let named_suffix = entity_id.suffix();
-        if named_suffix != entity_suffix {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "F3D sketch container {entity_suffix} disagrees with its entity header {named_suffix}"
-            )));
-        }
-        offsets.next_offset(header_end)
-    };
-    let Some(member_at) = member_at.filter(|&at| at + 11 <= frame.end) else {
+    }
+    let Some(member_at) = offsets
+        .next_offset(header_end)
+        .filter(|&at| at + 11 <= frame.end)
+    else {
         return Err(crate::design::text::malformed_design(format_args!(
             "F3D sketch container {entity_suffix} has no typed Geometry member"
         )));
@@ -381,27 +352,31 @@ fn sketch_container_row(
             "F3D sketch container {entity_suffix} has an invalid Geometry-member class tag"
         )));
     };
-    let layout = geometry_member_layout(metadata, class_tag);
-    let Some(layout) = layout.filter(|_| after_tag == member_at + 7) else {
+    let member_type = metadata.tagged_type(class_tag).map(|(_, row)| row);
+    if after_tag != member_at + 7
+        || !member_type.is_some_and(|member_type| {
+            member_type.is_registered_as((
+                SKETCH_CONTAINER_MEMBER_TYPE_GUID,
+                SKETCH_CONTAINER_MEMBER_VERSION,
+                "Geometry",
+            )) && member_type.has_base(SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID)
+        })
+    {
         return Err(crate::design::text::malformed_design(format_args!(
             "F3D sketch container {entity_suffix} has an incompatible Geometry member"
         )));
-    };
-    let read = GeometryMember::read(&bytes[..frame.end], member_at, entity_suffix, layout)
-        .and_then(|member| Some((member_visibility(&member)?, member.display_name())));
-    let Some((visibility, display_name)) = read else {
+    }
+    let Some(visibility) =
+        decode_sketch_visibility_member(&bytes[..frame.end], member_at, entity_suffix)
+    else {
         return Err(crate::design::text::malformed_design(format_args!(
             "F3D sketch container {entity_suffix} has an invalid visibility member"
         )));
     };
 
-    Ok(Some(SketchContainerRow {
-        entity: entity_suffix,
-        visibility,
-        display_name,
-        layout,
-        unnamed,
-    }))
+    let display_name = decode_sketch_member_display_name(&bytes[..frame.end], member_at);
+
+    Ok(Some((entity_suffix, visibility, display_name)))
 }
 
 #[cfg(test)]
@@ -411,7 +386,7 @@ fn decode_sketch_visibilities_in_stream(
     stream: &str,
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpFrame>,
-) -> Result<Vec<SketchContainerRow>, CodecError> {
+) -> Result<Vec<(u64, DesignSketchVisibility, Option<String>)>, CodecError> {
     let frames = design_primary_frames(bytes, metadata)?;
     decode_sketch_visibilities_with_frames(
         bytes,
@@ -432,7 +407,7 @@ fn decode_sketch_visibilities_with_frames(
     offsets: &IndexedRecordOffsets,
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpFrame>,
-) -> Result<Vec<SketchContainerRow>, CodecError> {
+) -> Result<Vec<(u64, DesignSketchVisibility, Option<String>)>, CodecError> {
     let mut out = Vec::new();
     let records = PrimaryRecords::new(primary_frames, metadata);
     let containers = records.typed(SKETCH_CONTAINER_TYPE_GUID, "sketch-container");
@@ -440,14 +415,30 @@ fn decode_sketch_visibilities_with_frames(
         .refused
         .into_iter()
         .map(|(entity, error)| (entity, Err(error)));
-    let (known, others) = containers
+    let (current, others) = containers
         .frames
         .into_iter()
         .partition::<Vec<_>, _>(|frame| {
-            SKETCH_CONTAINER_VERSIONS.contains(&frame.design_type.version)
+            frame.design_type.version == CURRENT_SKETCH_CONTAINER_VERSION
         });
+    let older = older_containers(bytes, metadata, primary_frames, offsets);
+    let listed_members = older
+        .iter()
+        .filter(|(_, container)| container.listed)
+        .map(|(entity, _)| *entity)
+        .collect::<HashSet<_>>();
+    let mut assumed = NamedRecords::default();
     let mut unread = std::collections::BTreeMap::<u32, NamedRecords>::new();
     for frame in others {
+        if let Some(container) = older.get(&frame.entity_id) {
+            assumed.push(&frame.entity_id.to_string());
+            out.push((
+                frame.entity_id,
+                container.visibility,
+                container.display_name.clone(),
+            ));
+            continue;
+        }
         let version = unread.entry(frame.design_type.version).or_default();
         version.push(&frame.entity_id.to_string());
     }
@@ -457,15 +448,16 @@ fn decode_sketch_visibilities_with_frames(
             records.count()
         )));
     }
-    let second_records = primary_frames
-        .iter()
-        .filter(|frame| frame.member_end < frame.end)
-        .map(|frame| (frame.entity_id, frame.member_end))
-        .collect::<HashMap<_, _>>();
-    let read = known.iter().map(|frame| {
+    if !assumed.is_empty() {
+        losses.push(F3dLossCode::SketchContainerVersionAssumed.note_records(
+            &assumed,
+            &format!("sketch container(s) in {stream} have a type version before {CURRENT_SKETCH_CONTAINER_VERSION}; their name, visibility, member list, and collection are read in the assumed layout of that version."),
+        ));
+    }
+    let read = current.iter().map(|frame| {
         (
             frame.entity_id,
-            sketch_container_row(bytes, metadata, frame, offsets, &second_records, losses),
+            sketch_container_row(bytes, metadata, frame, offsets, losses),
         )
     });
     for (entity, row) in read.chain(refused).collect::<Vec<_>>() {
@@ -481,39 +473,20 @@ fn decode_sketch_visibilities_with_frames(
     if out.is_empty() {
         return Ok(out);
     }
-    let mut assumed = NamedRecords::default();
-    for row in out
-        .iter()
-        .filter(|row| row.unnamed || row.layout == GeometryMemberLayout::Listed)
-    {
-        assumed.push(&row.entity.to_string());
-    }
-    if !assumed.is_empty() {
-        losses.push(F3dLossCode::SketchContainerVersionAssumed.note_records(
-            &assumed,
-            &format!("sketch container(s) in {stream} have a container version before {NAMED_SKETCH_CONTAINER_VERSION} or a Geometry member of version 3; their name, visibility, and collection are read in the assumed layout of that version."),
-        ));
-    }
-    let lists_unstated = out
-        .iter()
-        .any(|row| row.layout == GeometryMemberLayout::Listed);
     let visibilities = out
         .iter()
-        .map(|row| (row.entity, (row.visibility, row.layout)))
+        .map(|&(suffix, vis, _)| (suffix, vis))
         .collect::<HashMap<_, _>>();
     let mut unread_containers = std::collections::HashSet::new();
     let listing_sketches = |container: u64| {
         let names = out
             .iter()
-            .filter(|row| {
-                row.visibility
-                    .ordinal_collection
-                    .map(std::num::NonZeroU64::get)
-                    == Some(container)
+            .filter(|(_, visibility, _)| {
+                visibility.ordinal_collection.map(std::num::NonZeroU64::get) == Some(container)
             })
-            .map(|row| row.entity.to_string())
+            .map(|(entity, _, _)| entity.to_string())
             .collect::<Vec<_>>();
-        if names.is_empty() && lists_unstated {
+        if names.is_empty() && !listed_members.is_empty() {
             "the sketches that it lists are unread".to_owned()
         } else if names.is_empty() {
             "no sketch lists it".to_owned()
@@ -540,7 +513,13 @@ fn decode_sketch_visibilities_with_frames(
     refuse(typed_collections.refused, losses, &mut unread_containers)?;
     for frame in typed_collections.frames {
         let members = SketchCollectionVersion::of(frame.design_type).and_then(|version| {
-            ordinal_collection_members(&bytes[frame.start..frame.end], version)
+            let record = &bytes[frame.start..frame.end];
+            ordinal_collection_members(record, version).or_else(|| {
+                (!older.is_empty() && is_empty_older_collection(record, version)).then_some((
+                    &[],
+                    crate::layout::sketch_geometry_ordinal_collection_reference::LEN,
+                ))
+            })
         });
         let Some(members) = members else {
             RecordFrame::new(stream, frame.start, frame.end).give_up(
@@ -593,16 +572,6 @@ fn decode_sketch_visibilities_with_frames(
     }
     let mut listed = HashMap::<u64, u64>::new();
     let mut invalid = std::collections::BTreeMap::<u64, u64>::new();
-    let names = |target: u64, container: u64| {
-        visibilities
-            .get(&target)
-            .is_some_and(|(visibility, layout)| match layout {
-                GeometryMemberLayout::Listed => true,
-                GeometryMemberLayout::Contained => {
-                    visibility.ordinal_collection.map(std::num::NonZeroU64::get) == Some(container)
-                }
-            })
-    };
     for (&container, &(members, reference_len)) in &collections {
         for target in members.chunks_exact(reference_len).filter_map(|reference| {
             View::u64_le_at(
@@ -610,7 +579,10 @@ fn decode_sketch_visibilities_with_frames(
                 crate::layout::sketch_geometry_ordinal_collection_reference::TARGET,
             )
         }) {
-            let valid = names(target, container)
+            let valid = listed_members.contains(&target)
+                || visibilities.get(&target).is_some_and(|visibility| {
+                    visibility.ordinal_collection.map(std::num::NonZeroU64::get) == Some(container)
+                })
                 || folders
                     .get(&target)
                     .is_some_and(|folder| folder.parent == container);
@@ -621,22 +593,24 @@ fn decode_sketch_visibilities_with_frames(
     }
     for (&container, folder) in &folders {
         for target in folder.members.iter().copied() {
-            if listed.insert(target, container).is_some() || !names(target, container) {
+            let valid = listed_members.contains(&target)
+                || visibilities.get(&target).is_some_and(|visibility| {
+                    visibility.ordinal_collection.map(std::num::NonZeroU64::get) == Some(container)
+                });
+            if listed.insert(target, container).is_some() || !valid {
                 invalid.insert(target, container);
             }
         }
     }
-    for row in &mut out {
-        let entity = row.entity;
-        let direct = match row.layout {
-            GeometryMemberLayout::Listed => listed
-                .get(&entity)
+    for (entity, visibility, _) in &mut out {
+        let is_listed = listed_members.contains(entity);
+        let direct = if is_listed {
+            listed
+                .get(entity)
                 .copied()
-                .filter(|_| !invalid.contains_key(&entity)),
-            GeometryMemberLayout::Contained => row
-                .visibility
-                .ordinal_collection
-                .map(std::num::NonZeroU64::get),
+                .filter(|_| !invalid.contains_key(entity))
+        } else {
+            visibility.ordinal_collection.map(std::num::NonZeroU64::get)
         };
         let root = direct.and_then(|id| {
             if collections.contains_key(&id) {
@@ -648,20 +622,16 @@ fn decode_sketch_visibilities_with_frames(
                     .filter(|parent| collections.contains_key(parent))
             }
         });
-        let bad_container = invalid.get(&entity).copied().or_else(|| {
+        let bad_container = invalid.get(entity).copied().or_else(|| {
             direct
                 .filter(|id| !unread_containers.contains(id))
                 .and_then(|id| invalid.get(&id).copied())
         });
         if let Some(container) = bad_container {
-            let outcome = match (root, row.layout) {
-                (None, _) => "its collection binding is dropped",
-                (Some(_), GeometryMemberLayout::Listed) => {
-                    "the folder that lists it selects its collection"
-                }
-                (Some(_), GeometryMemberLayout::Contained) => {
-                    "its Geometry-member reference selects its container"
-                }
+            let outcome = match (is_listed, root) {
+                (false, _) => "its Geometry-member reference selects its container",
+                (true, Some(_)) => "the folder that lists it selects its collection",
+                (true, None) => "it takes no ordinal collection",
             };
             losses.push(F3dLossCode::SketchMembershipConflict.note(format!(
                 "Sketch {entity} has a repeated or conflicting member-run entry in container {container}; {outcome}."
@@ -672,7 +642,7 @@ fn decode_sketch_visibilities_with_frames(
                 "Sketch {entity} names container {id}, which does not resolve to a collection; its collection binding is dropped."
             )));
         }
-        row.visibility.ordinal_collection = root.and_then(std::num::NonZeroU64::new);
+        visibility.ordinal_collection = root.and_then(std::num::NonZeroU64::new);
     }
     for (target, container) in invalid {
         if !visibilities.contains_key(&target)
@@ -750,10 +720,22 @@ fn parse_sketch_folder(bytes: &[u8]) -> Option<SketchFolder> {
     })
 }
 
-/// Whether a sketch collection of `count` members stores this property block:
-/// a block with `crv_tag_id_idx`, or an empty block when it has no member.
-pub(super) fn is_collection_block(properties: &PropertyBlock<'_>, count: u32) -> bool {
-    properties.unsigned("crv_tag_id_idx").is_some() || (properties.count() == 0 && count == 0)
+/// Whether a version 3 collection stores an empty property block, lists no
+/// member, and starts as every collection does.
+fn is_empty_older_collection(bytes: &[u8], version: SketchCollectionVersion) -> bool {
+    use crate::layout::sketch_ordinal_collection_prefix as collection;
+    let count_at = |properties: PropertyBlock<'_>| {
+        properties
+            .end()
+            .checked_add(crate::layout::sketch_owner_collection_legacy_list_prefix::LEN)
+    };
+    version == SketchCollectionVersion::V3
+        && bytes.get(collection::ZERO_RUN..collection::LEN) == Some(&[0; 9][..])
+        && PropertyBlock::read(bytes, collection::LEN)
+            .filter(|properties| properties.count() == 0)
+            .and_then(count_at)
+            .and_then(|at| View::u32_le_at(bytes, at))
+            == Some(0)
 }
 
 fn ordinal_collection_members(
@@ -767,6 +749,7 @@ fn ordinal_collection_members(
         return None;
     }
     let properties = PropertyBlock::read(bytes, collection::LEN)?;
+    properties.unsigned("crv_tag_id_idx")?;
     let mut cursor = properties.end();
     match version {
         SketchCollectionVersion::V3 => {
@@ -776,9 +759,6 @@ fn ordinal_collection_members(
         SketchCollectionVersion::V4 => {}
     }
     let count = View::u32_le_at(bytes, cursor)?;
-    if !is_collection_block(&properties, count) {
-        return None;
-    }
     cursor += 4;
     let mut first_end = 0;
     let typed = version == SketchCollectionVersion::V3
@@ -814,16 +794,62 @@ fn ordinal_collection_members(
     Some((run, reference_len))
 }
 
-fn member_visibility(member: &GeometryMember<'_>) -> Option<DesignSketchVisibility> {
+fn decode_sketch_visibility_member(
+    bytes: &[u8],
+    member_at: usize,
+    entity_suffix: u64,
+) -> Option<DesignSketchVisibility> {
+    let record_index = View::u64_le_at(bytes, member_at + visibility_member::ENTITY_SUFFIX)?;
+    if record_index != entity_suffix
+        || bytes.get(
+            member_at + visibility_member::ZERO_RUN..member_at + visibility_member::OWNER_REFERENCE,
+        ) != Some(&[0; 4])
+    {
+        return None;
+    }
+    let mut cursor = member_at + visibility_member::OWNER_REFERENCE;
+    let owner = take_reference(bytes, &mut cursor)?;
+    if cursor != member_at + visibility_member::STREAM_ORDINAL
+        || !matches!(owner.local(), Some((target, None)) if target != 0)
+    {
+        return None;
+    }
+    let stream_ordinal = std::num::NonZeroU32::new(View::u32_le_at(bytes, cursor)?)?;
+    let sketch_flag = match bytes.get(member_at + visibility_member::SKETCH_FLAG) {
+        Some(0) => false,
+        Some(1) => true,
+        _ => return None,
+    };
+    let stream_ordinal_offset = cursor;
+    let visible_offset = member_at + visibility_member::VISIBLE;
+    let visible = match bytes.get(visible_offset) {
+        Some(0) => false,
+        Some(1) => true,
+        _ => return None,
+    };
     let mut visibility = DesignSketchVisibility::new(
-        member.ordinal,
-        u64_from_index(member.ordinal_offset),
-        member.visible,
+        stream_ordinal,
+        u64_from_index(stream_ordinal_offset),
+        visible,
     )
     .ok()?;
-    visibility.sketch_flag = member.sketch_flag;
-    visibility.ordinal_collection = member.container;
+    visibility.sketch_flag = sketch_flag;
+    let mut collection_at = member_at + visibility_member::TAIL_MARKER;
+    let reference = take_reference(bytes, &mut collection_at)?;
+    if matches!(reference, Reference::Null) {
+        return Some(visibility);
+    }
+    let (target, None) = reference.local()? else {
+        return None;
+    };
+    visibility.ordinal_collection = Some(std::num::NonZeroU64::new(target)?);
     Some(visibility)
+}
+
+pub(super) fn decode_sketch_member_display_name(bytes: &[u8], member_at: usize) -> Option<String> {
+    let (name, _) = sketch_member_display_name_field(bytes, member_at)?;
+    let name = name.to_string();
+    (!name.trim().is_empty() && !name.chars().any(char::is_control)).then_some(name)
 }
 
 fn sketch_member_display_name_field(
@@ -1593,23 +1619,6 @@ fn parse_plain_sketch_member_run(
     member_run_at(bytes, paired_at + 19 + MARKED_REFERENCE_LEN + 11, false)
 }
 
-/// The records that the paired Geometry member of an unnamed container lists,
-/// when the type table registers a member version with a known layout. The run
-/// is empty when the member frames and lists no record that can be read.
-fn registered_sketch_member_run(
-    bytes: &[u8],
-    primary_at: usize,
-    entity_suffix: u32,
-    records: &IndexedRecordOffsets,
-    metadata: &crate::metastream::MetaStream,
-) -> Option<Vec<cadmpeg_f3d_native::records::identity::Located<u32>>> {
-    let paired_at = records.next_offset(primary_at + 11)?;
-    let (class_tag, _) = lp_ascii_filtered_view(bytes, paired_at, 3..=3, u8::is_ascii_digit)?;
-    let layout = geometry_member_layout(metadata, class_tag)?;
-    GeometryMember::read(bytes, paired_at, u64::from(entity_suffix), layout)
-        .map(|member| member.records(bytes).unwrap_or_default())
-}
-
 fn parse_legacy_sketch_container_members(
     bytes: &[u8],
     primary_at: usize,
@@ -1743,7 +1752,14 @@ pub(crate) fn decode_entity_headers(
         let Some(candidates) = candidates.filter(|candidates| !candidates.is_empty()) else {
             continue;
         };
-        let metadata = metadata_for_bulk_stream(scan, &entry.name)?;
+        let older = match metadata_for_bulk_stream(scan, &entry.name)? {
+            Some(metadata) => {
+                let frames =
+                    scan_design_primary_frames(scan, &entry.name, &metadata).unwrap_or_default();
+                older_containers(bytes, &metadata, &frames, &records)
+            }
+            None => HashMap::new(),
+        };
         let mut existing = std::collections::HashSet::new();
         for entity in out
             .iter()
@@ -1768,19 +1784,14 @@ pub(crate) fn decode_entity_headers(
                 continue;
             }
             let class_tag = header.class_tag.clone();
-            let registered = metadata.as_deref().and_then(|metadata| {
-                registered_sketch_member_run(bytes, start, entity_suffix, &records, metadata)
-            });
-            let (registered, empty) = match registered {
-                Some(members) if members.is_empty() => (None, Some(members)),
-                registered => (registered, None),
-            };
-            let Some(members) = registered
-                .or_else(|| {
-                    parse_legacy_sketch_container_members(bytes, start, entity_suffix, &records)
-                })
-                .or(empty)
-            else {
+            let legacy =
+                parse_legacy_sketch_container_members(bytes, start, entity_suffix, &records);
+            let own = older
+                .get(&u64::from(entity_suffix))
+                .filter(|container| container.start == start)
+                .filter(|_| legacy.as_ref().is_none_or(Vec::is_empty))
+                .map(|container| container.records.clone());
+            let Some(members) = own.or(legacy) else {
                 continue;
             };
             existing.insert(entity_suffix);

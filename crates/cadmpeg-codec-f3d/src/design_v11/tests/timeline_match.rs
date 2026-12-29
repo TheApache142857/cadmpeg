@@ -66,6 +66,7 @@ fn an_item_takes_the_feature_that_the_order_places_at_its_position() {
             ..Default::default()
         },
         &[],
+        &[],
         &mut Vec::new(),
     );
     stored.extend(crate::design::features::read(
@@ -74,6 +75,7 @@ fn an_item_takes_the_feature_that_the_order_places_at_its_position() {
             positions: [((STREAM, 10), 0)].into_iter().collect(),
             ..Default::default()
         },
+        &[],
         &[],
         &mut Vec::new(),
     ));
@@ -108,6 +110,7 @@ fn placed_suppression(
             positions: [((STREAM, feature.record_index), 0)].into_iter().collect(),
             ..Default::default()
         },
+        &[],
         &[],
         &mut Vec::new(),
     );

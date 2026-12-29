@@ -7,6 +7,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::design::decode::sketch::older_container_entities;
 use crate::design::feature_project::paste_copy;
 use crate::design::feature_project::scope_order::authored_scope_ordinals_for_stream;
 use crate::design::feature_project::scope_order::ScopeOrder;
@@ -14,8 +15,8 @@ use crate::design::sketch_names::exact_scope_placement;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::loss::F3dLossCode;
 use crate::record_ids::{neutral_feature_id, neutral_sketch_id, neutral_spatial_sketch_id};
-use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::ids::{design_segment, native_stream};
+use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use cadmpeg_f3d_native::records::feature::item_name::DesignItemName;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
@@ -61,9 +62,11 @@ pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     ordinals: &ScopeOrder<'_>,
     placements: &[DesignSketchPlacement],
+    types: &[SegmentType],
     losses: &mut Vec<LossNote>,
 ) -> Vec<Feature<'a>> {
     let leaders = leaders(scopes, ordinals);
+    let older_sketches = older_container_entities(types);
     scopes
         .iter()
         .filter_map(|scope| {
@@ -87,21 +90,26 @@ pub(crate) fn read<'a>(
                 .label
                 .as_ref()
                 .map(|label| label.value.as_str())
-                .filter(|label| !label.trim().is_empty());
-            if let (Some(sketch_name), Some(label)) = (sketch_name, label) {
-                if sketch_name != label {
-                    losses.push(F3dLossCode::SketchFeatureLabelAssumed.note(format!(
-                        "Sketch scope {} stores a label and its sketch another name; the label is taken as the name of the feature, and the name of the sketch is kept as a setting of the sketch.",
-                        scope.id
-                    )));
-                }
+                .filter(|label| {
+                    !label.trim().is_empty()
+                        && sketch_name.is_some_and(|name| name != *label)
+                        && placement.is_some_and(|placement| {
+                            design_segment(&placement.id).is_some_and(|segment| {
+                                older_sketches.contains(&(segment, placement.entity_id.suffix()))
+                            })
+                        })
+                });
+            if label.is_some() {
+                losses.push(F3dLossCode::SketchFeatureLabelAssumed.note(format!(
+                    "Sketch scope {} stores a label and its older sketch container another name; the label is taken as the name of the feature, and the name of the sketch is kept as a setting of the sketch.",
+                    scope.id
+                )));
             }
             Some(Feature {
                 scope,
                 id: neutral_feature_id(scope),
                 ordinal,
                 name: label
-                    .filter(|_| sketch_name.is_some())
                     .or(sketch_name)
                     .map_or_else(|| name(scope, losses), str::to_owned),
                 suppressed: suppressed(scope, losses),

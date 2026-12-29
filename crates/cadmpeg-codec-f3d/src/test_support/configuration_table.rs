@@ -278,6 +278,7 @@ pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations:
         scopes,
         &ordinals,
         &native.design_sketch_placements,
+        &native.design_types,
         &mut Vec::new(),
     );
     let by_id = parameters

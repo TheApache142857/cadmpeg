@@ -196,6 +196,7 @@ pub(super) fn kinds(decoded: &CadIr) -> Vec<&'static str> {
         &native.design_parameter_scopes,
         &ordinals,
         &native.design_sketch_placements,
+        &native.design_types,
         &mut Vec::new(),
     );
     features.sort_by_key(|feature| feature.ordinal);

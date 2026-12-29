@@ -11,6 +11,7 @@ use crate::test_support::zip_fixture::with_scan;
 const DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
 const TYPES: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/MetaStream.dat";
 const SKETCH_CONTAINER: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
+const GEOMETRY_MEMBER: &str = "37AD519C-AFB3-4CE2-9E6D-E3269FC6CDB9";
 const GEOMETRY_MEMBER_CONTAINER: usize = 37;
 
 /// The design stream with the Sketch scope in the second component, so that
@@ -53,16 +54,27 @@ fn an_older_sketch_keeps_its_component_and_validates() {
         let at = usize::try_from(member.bulk_offset).unwrap() + GEOMETRY_MEMBER_CONTAINER;
         unresolved[at..at + 8].copy_from_slice(&999_999_u64.to_le_bytes());
     }
-    for (version, design, in_first_component, assumed) in [
-        (18, &design, true, 0),
-        (17, &design, true, 1),
-        (9, &design, true, 1),
-        (18, &unresolved, false, 0),
-        (17, &unresolved, true, 1),
+    let member_row = meta
+        .types
+        .iter()
+        .find(|row| row.is_type(GEOMETRY_MEMBER))
+        .unwrap();
+    for (version, member_version, design, in_first_component, assumed, undecoded) in [
+        (18, 4, &design, true, 0, false),
+        (17, 4, &design, true, 1, false),
+        (9, 4, &design, true, 1, false),
+        (18, 4, &unresolved, false, 0, false),
+        (17, 4, &unresolved, true, 1, false),
+        (18, 3, &design, true, 0, true),
+        (18, 3, &unresolved, true, 0, true),
+        (17, 3, &design, true, 0, true),
+        (8, 4, &design, true, 0, true),
     ] {
         let mut types = types.clone();
-        let at = usize::try_from(row.version_offset).unwrap();
-        types[at..at + 4].copy_from_slice(&u32::to_le_bytes(version));
+        for (row, version) in [(row, version), (member_row, member_version)] {
+            let at = usize::try_from(row.version_offset).unwrap();
+            types[at..at + 4].copy_from_slice(&u32::to_le_bytes(version));
+        }
         let archive = replaced(&replaced(archive, DESIGN, design), TYPES, &types);
         let result = decode(archive);
         let ir = result.ir();
@@ -78,7 +90,11 @@ fn an_older_sketch_keeps_its_component_and_validates() {
             assumed,
             "version {version}"
         );
-        assert_eq!(count(F3dLossCode::SketchContainerUndecoded), 0);
+        assert_eq!(
+            count(F3dLossCode::SketchContainerUndecoded) > 0,
+            undecoded,
+            "version {version}"
+        );
         let feature = ir
             .design
             .features

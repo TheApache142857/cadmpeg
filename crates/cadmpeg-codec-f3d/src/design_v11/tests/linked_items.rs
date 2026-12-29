@@ -120,6 +120,7 @@ fn a_group_folder_holds_the_linked_scopes_of_its_items() {
         &scopes,
         &crate::design::features::ordinals(&scopes, &timelines),
         &[],
+        &[],
         &mut Vec::new(),
     );
     for (members, run) in [
@@ -239,7 +240,7 @@ fn scopes_of_an_item_that_change_one_history_out_of_order_are_parts_of_it() {
             &scopes,
             &histories,
         );
-        let stored = crate::design::features::read(&scopes, &ordinals, &[], &mut Vec::new());
+        let stored = crate::design::features::read(&scopes, &ordinals, &[], &[], &mut Vec::new());
         let documents = crate::test_support::with_decode_context(|ctx| {
             crate::design_v11::timeline::project(
                 ctx,
