@@ -952,6 +952,18 @@ pub(crate) mod component_insert_unflagged_scope_381_prefix {
     pub(crate) const TRANSFORM: usize = 49;
 }
 
+/// Byte offsets for the `component_insert_prologue_end` record.
+///
+/// Spec §3.1. Record length 207 B.
+///
+/// ```text
+/// Offsets are relative to the matrix of the scope. The reference count follows the record.
+/// ```
+pub(crate) mod component_insert_prologue_end {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 207;
+}
+
 /// Byte offsets for the `canvas_geometry_prefix` record.
 ///
 /// Spec §3.1. Record length 217 B.

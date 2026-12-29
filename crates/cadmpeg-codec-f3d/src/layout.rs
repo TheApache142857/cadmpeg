@@ -6082,6 +6082,20 @@ pub(crate) mod component_insert_unflagged_scope_381_prefix {
     pub(crate) const TRANSFORM: usize = 49;
 }
 
+/// Byte offsets for the `component_insert_prologue_end` record.
+///
+/// Spec §3.1. Record length 207 B.
+///
+/// ```text
+/// Offsets are relative to the matrix of the scope. The reference count follows the record.
+/// ```
+pub(crate) mod component_insert_prologue_end {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 207;
+    /// Offset of `null_guid` (`bytes[76]`). Spec §3.1.
+    pub(crate) const NULL_GUID: usize = 128;
+}
+
 /// Byte offsets for the `component_insert_grouped_identity_carrier` record.
 ///
 /// Spec §3.1. Record length 695 B.
