@@ -76,11 +76,11 @@ pub(crate) fn insert_carrier(
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.extend(target.bytes());
     bytes.extend_from_slice(&11_u32.to_le_bytes());
-    bytes.push(0);
+    let empty_block = [1, 0, 0, 0, 0];
     match base {
-        11 => bytes.extend_from_slice(&[1, 0]),
-        ATTRIBUTED => bytes.extend_from_slice(&[0, 0]),
-        _ => {}
+        11 => bytes.extend(empty_block.into_iter().chain([1, 0])),
+        ATTRIBUTED => bytes.extend(empty_block.into_iter().chain([0, 0])),
+        _ => bytes.push(0),
     }
     bytes.extend_from_slice(&2_u32.to_le_bytes());
     if base == 11 {
