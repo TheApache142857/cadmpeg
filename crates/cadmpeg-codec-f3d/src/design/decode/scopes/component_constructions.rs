@@ -29,6 +29,7 @@ use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::layout::component_insert_prologue_end as prologue_end;
 use crate::layout::component_insert_unflagged_scope_381_prefix as unflagged;
 use crate::loss::F3dLossCode;
 use crate::xref::insert_carrier::{insert_carrier, OccurrenceBaseVersion};
@@ -172,7 +173,8 @@ fn read_insert_prologue(
     if bytes.get(at) != Some(&0) {
         return None;
     }
-    let mut at = PropertyBlock::read(bytes, at + 1)?.end();
+    let properties = PropertyBlock::read(bytes, at + 1)?;
+    let mut at = properties.end();
     let zero_word = |at: &mut usize| {
         let word = View::u32_le_at(bytes, *at)?;
         *at += 4;
@@ -185,7 +187,7 @@ fn read_insert_prologue(
     at += 8;
     zero_word(&mut at)?;
     let (target, type_guid) = take_reference(bytes, &mut at)?.into_local()?;
-    let is_proven = type_guid.is_none();
+    let has_proven_members = type_guid.is_none() && properties.count() == 0;
     if target != u64::from(relation_record_index)
         || type_guid.is_some_and(|guid| {
             !guid.eq_ignore_ascii_case(assembly_features::DERIVED_INSTANCE_RELATION_TYPE_GUID)
@@ -196,15 +198,19 @@ fn read_insert_prologue(
     }
     at += 1;
     let matrix = crate::xref::insert_carrier::placement(bytes, &mut at)?.matrix();
-    let end = fixed_utf16_ascii_eq(bytes, at, NULL_COMPONENT_INSERT_GUID)?;
-    (bytes.get(end..)? == [0; ZEROS_BEFORE_TABLE]).then_some(InsertPrologue {
+    if bytes.len().checked_sub(at)? != prologue_end::LEN - prologue_end::NULL_GUID {
+        return None;
+    }
+    let zeros_at = fixed_utf16_ascii_eq(bytes, at, NULL_COMPONENT_INSERT_GUID);
+    let has_proven_end =
+        zeros_at.is_some_and(|zeros_at| bytes[zeros_at..].iter().all(|byte| *byte == 0));
+    Some(InsertPrologue {
         occurrence_identity,
         matrix,
-        is_proven,
+        is_proven: has_proven_members && has_proven_end,
     })
 }
 
-const ZEROS_BEFORE_TABLE: usize = 3;
 const NULL_COMPONENT_INSERT_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 /// The insertion that `prologue`, the relation and the occurrence placement
@@ -234,7 +240,7 @@ fn component_insert_construction(
         u64::from(carrier_record_index),
         occurrence_base,
     ) else {
-        let (role, role_offset, matrix_at) = role_led_carrier(
+        let (role, role_offset, matrix_at) = role_beside_matrix(
             bytes,
             carrier_at,
             relation.at,
@@ -299,6 +305,51 @@ fn read_unflagged_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option
         }),
         is_proven: false,
     })
+}
+
+/// The role of a carrier without a member list that fits, which stores a matrix
+/// equal to `transform`, with the offsets of both.
+fn role_beside_matrix(
+    bytes: &[u8],
+    carrier_at: usize,
+    relation_at: usize,
+    carrier_record_index: u32,
+    transform: SketchPlacementMatrix,
+) -> Option<(String, usize, usize)> {
+    role_led_carrier(
+        bytes,
+        carrier_at,
+        relation_at,
+        carrier_record_index,
+        transform,
+    )
+    .or_else(|| matrix_led_carrier(bytes, carrier_at, relation_at, transform))
+}
+
+/// The role that follows a matrix equal to `transform`.
+fn matrix_led_carrier(
+    bytes: &[u8],
+    carrier_at: usize,
+    relation_at: usize,
+    transform: SketchPlacementMatrix,
+) -> Option<(String, usize, usize)> {
+    const AFTER_ROLE: [u8; 12] = [0, 1, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let first = carrier_at.checked_add(11)?;
+    let matrices: Vec<_> = (first..relation_at)
+        .filter(|&at| {
+            rigid_transform_at(bytes, at).is_some_and(|stored| stored.agrees_with(transform))
+        })
+        .collect();
+    let roles = (first..relation_at).filter(|&at| {
+        fixed_guid_end(bytes, at).and_then(|end| bytes.get(end..end.checked_add(AFTER_ROLE.len())?))
+            == Some(&AFTER_ROLE[..])
+    });
+    let (role_at, matrix_at) = sole(roles.flat_map(|role_at| {
+        let before = matrices.iter().take_while(move |&&at| at < role_at);
+        before.map(move |&at| (role_at, at))
+    }))?;
+    let role = lp_utf16_bounded(bytes, role_at, 36..=36)?.0;
+    Some((role, role_at + 4, matrix_at))
 }
 
 /// The role of a carrier that stores it before a matrix equal to `transform`,

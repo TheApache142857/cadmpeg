@@ -4481,9 +4481,20 @@ mod tests {
 
     #[test]
     fn an_unresolved_insert_stands_at_the_current_matrix_of_its_carrier() {
+        let mut moved = identity_matrix();
+        moved[1][3] = 7.0;
+        assert_unresolved_insert_stands_at(moved, None);
+        assert_unresolved_insert_stands_at(
+            identity_matrix(),
+            Some(crate::loss::F3dLossCode::ComponentInsertCurrentPoseAssumed),
+        );
+    }
+
+    fn assert_unresolved_insert_stands_at(
+        current: [[f64; 4]; 4],
+        charged: Option<crate::loss::F3dLossCode>,
+    ) {
         let mut scope = placed_component_insert_scope(40, "role", [1.0, 2.0, 3.0], None);
-        let mut current = identity_matrix();
-        current[1][3] = 7.0;
         if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::ComponentInsert(
             slot,
         ) = scope.payload_mut()
@@ -4501,8 +4512,10 @@ mod tests {
 
         let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
         let rows = occurrences[0].transform.unwrap().rows();
-        assert_eq!([rows[0][3], rows[1][3], rows[2][3]], [0.0, 70.0, 0.0]);
-        assert!(inserts.losses().is_empty());
+        let expected = [0, 1, 2].map(|row| 10.0 * current[row][3]);
+        assert_eq!([rows[0][3], rows[1][3], rows[2][3]], expected);
+        let charged = charged.map(crate::loss::F3dLossCode::kind);
+        assert_eq!(loss_codes(&inserts), Vec::from_iter(charged));
     }
 
     #[test]

@@ -227,8 +227,96 @@ fn a_path_element_before_the_last_can_be_another_reference() {
     element.extend_from_slice(&5_u32.to_le_bytes());
     nested.splice(count_at + 4..count_at + 4, element);
     let (bytes, scope, _) = fixture(&nested, MATRIX_FORM);
-    let reading = read(&bytes, &scope, (Some(3), Some(11))).0;
+    let (reading, assumed) = read(&bytes, &scope, (Some(3), Some(11)));
     assert_eq!(reading.construction.unwrap().neutron_role, ROLE);
+    assert!(assumed);
+}
+
+#[test]
+fn an_occurrence_placement_with_another_path_or_flag_is_assumed() {
+    let carrier = insert_carrier(CARRIER, 11, TargetForm::Occurrence, ROLE, Some(TRANSFORM));
+    let path_at = 11 + 8;
+    let element_at = path_at + 1 + 4;
+    let block = [11, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+    let after_element = carrier
+        .windows(block.len())
+        .position(|window| window == block)
+        .unwrap();
+    let mut without_path = carrier.clone();
+    without_path.splice(path_at..after_element + 4, [0]);
+    let mut null_element = carrier.clone();
+    null_element.splice(element_at..after_element, [0]);
+    let mut second_flag = carrier.clone();
+    second_flag[after_element + block.len() - 1] = 1;
+    for (carrier, expected) in [
+        (carrier, false),
+        (without_path, true),
+        (null_element, true),
+        (second_flag, true),
+    ] {
+        let (bytes, scope, _) = fixture(&carrier, MATRIX_FORM);
+        let (reading, assumed) = read(&bytes, &scope, (Some(3), Some(11)));
+        assert_eq!(reading.construction.unwrap().neutron_role, ROLE);
+        assert_eq!(assumed, expected);
+    }
+}
+
+#[test]
+fn a_scope_with_a_property_is_read_and_assumed() {
+    let carrier = insert_carrier(CARRIER, 11, TargetForm::Occurrence, ROLE, Some(TRANSFORM));
+    let (bytes, scope, _) = fixture(&carrier, MATRIX_FORM);
+    let scope_at = usize::try_from(scope.byte_offset()).unwrap();
+    let table_at = usize::try_from(scope.reference_count_offset()).unwrap();
+    let mut prologue = bytes[scope_at + 11..table_at - 3].to_vec();
+    let mut entry = Vec::new();
+    crate::test_support::lp_ascii(&mut entry, "key");
+    crate::test_support::lp_ascii(&mut entry, "IntrinsicMetaTypeuint64");
+    entry.extend_from_slice(&7_u64.to_le_bytes());
+    prologue[10] = 1;
+    prologue.splice(14..14, entry);
+    let mut bytes = bytes[..scope_at].to_vec();
+    let reference = crate::test_support::local_reference(u64::from(RELATION));
+    let (scope, _) = push_scope(&mut bytes, *b"388", &prologue, &reference, 88);
+    let (reading, assumed) = read(&bytes, &scope, (Some(3), Some(11)));
+    assert_eq!(reading.construction.unwrap().transform().rows(), TRANSFORM);
+    assert!(assumed);
+}
+
+/// A carrier that no member list closes, with the role after an equal matrix.
+#[test]
+fn a_role_after_an_equal_matrix_is_read_and_assumed() {
+    let carrier = |matrices: usize| {
+        let mut carrier = Vec::new();
+        crate::test_support::indexed_header(&mut carrier, *b"298", CARRIER);
+        carrier.push(9);
+        let matrix_at = carrier.len();
+        for _ in 0..matrices {
+            let matrix = TRANSFORM.into_iter().flatten();
+            carrier.extend(matrix.flat_map(f64::to_le_bytes));
+        }
+        let role_at = carrier.len() + 4;
+        carrier.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(ROLE).unwrap());
+        carrier.extend_from_slice(&[0, 1, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        (carrier, matrix_at, role_at)
+    };
+    let (one, matrix_at, role_at) = carrier(1);
+    let (bytes, scope, relation_at) = fixture(&one, MATRIX_FORM);
+    let (reading, assumed) = read(&bytes, &scope, (Some(3), Some(11)));
+    let construction = reading.construction.unwrap();
+    assert!(assumed && construction.occurrence_key.is_none());
+    assert_eq!(construction.neutron_role, ROLE);
+    assert_eq!(construction.neutron_role_offset, u64_from_index(role_at));
+    assert_eq!(
+        construction.carrier_transform_offset(),
+        Some(u64_from_index(matrix_at))
+    );
+    assert!(!paired_frame_rejected(scope, construction, relation_at));
+
+    for matrices in [0, 2] {
+        let (bytes, scope, _) = fixture(&carrier(matrices).0, MATRIX_FORM);
+        let reading = read(&bytes, &scope, (Some(3), Some(11))).0;
+        assert!(reading.construction.is_none() && reading.placement.is_some());
+    }
 }
 
 #[test]
@@ -315,9 +403,13 @@ fn each_member_of_the_prologue_and_of_the_occurrence_placement_is_checked() {
                 .map(|construction| construction.occurrence_key.is_some());
             (has_key, reading.placement.is_some())
         };
+        for (at, value) in [(table - 1, 1), (table - 3 - 72, b'1')] {
+            assert_eq!(reads(at, value), (Some(true), false), "scope byte {at}");
+            let mut changed = bytes.clone();
+            changed[at] = value;
+            assert!(read(&changed, &scope, versions).1);
+        }
         for (at, value) in [
-            (table - 1, 1),
-            (table - 3 - 72, b'1'),
             (table - 3 - 76 - 128 - 2, 0),
             (usize::try_from(scope.byte_offset()).unwrap() + 11, 1),
         ] {

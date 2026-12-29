@@ -1279,13 +1279,13 @@ pub(super) fn validate_parameter_scopes(
                 let relation =
                     records_by_index.get(&(native_stream, construction.relation_record_index));
                 let role_at = construction.neutron_role_offset;
-                let role_leads_matrix = construction.occurrence_key.is_none();
+                let has_member_list = construction.occurrence_key.is_some();
                 let frame_matches_transform =
                     construction.placement.as_ref().is_none_or(|matrix| {
                         insert_matrix_at == Some(matrix.scope.offset)
                             && matrix
                                 .carrier_offset
-                                .is_none_or(|offset| (role_at < offset) == role_leads_matrix)
+                                .is_none_or(|offset| !has_member_list || offset < role_at)
                     });
                 let current_before_role = construction
                     .current

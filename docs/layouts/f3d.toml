@@ -26243,6 +26243,36 @@ source = "spec"
 anchor = "the transform at offset 49"
 
 [[record]]
+name = "component_insert_prologue_end"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_constructions.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The matrix of the scope therefore starts 207 bytes before the reference count"
+size = 207
+note = "Offsets are relative to the matrix of the scope. The reference count follows the record."
+
+[[record.field]]
+name = "transform"
+offset = 0
+type = "f64[16]"
+source = "spec"
+anchor = "a row-major rigid transform of 16 little-endian f64 values"
+
+[[record.field]]
+name = "null_guid"
+offset = 128
+type = "bytes[76]"
+source = "spec"
+anchor = "LP-UTF16 null GUID `00000000-0000-0000-0000-000000000000`"
+
+[[record.field]]
+name = "zero_after_null_guid"
+offset = 204
+type = "bytes[3]"
+source = "spec"
+anchor = "three zero bytes"
+
+[[record]]
 name = "component_insert_grouped_identity_carrier"
 parsed_by = "crates/cadmpeg-codec-f3d/src/xref.rs"
 kind = "byte"

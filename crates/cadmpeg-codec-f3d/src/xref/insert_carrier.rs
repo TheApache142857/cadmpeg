@@ -242,11 +242,13 @@ fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<
     let (_, mut at) = lp_ascii_strict(bytes, at, 0..=256)?;
     let at = &mut at;
     let mut placed = None;
+    let mut elements = 0;
     if flag(bytes, at)? {
         let count = usize::try_from(word(bytes, at)?).ok()?;
         if !(1..=PATH_ELEMENTS_MAX).contains(&count) {
             return None;
         }
+        elements = count;
         for element in 1..=count {
             if bytes.get(*at) == Some(&0) {
                 *at += 1;
@@ -262,8 +264,9 @@ fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<
         }
     }
     *at = PropertyBlock::read(bytes, *at)?.end();
+    let mut last_flag = false;
     for _ in 0..members.flags() {
-        flag(bytes, at)?;
+        last_flag = flag(bytes, at)?;
     }
     if word(bytes, at)? == 0 {
         return None;
@@ -281,6 +284,7 @@ fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<
     if members != Members::Bare && flag(bytes, at)? {
         return None;
     }
+    let has_proven_path = elements == 1 && placed.is_some();
     let repeated = target(bytes, at)?;
     if !repeated.names_component() || placed.is_some_and(|placed| !placed.same(&repeated)) {
         return None;
@@ -307,6 +311,6 @@ fn read(bytes: &[u8], at: usize, record_index: u64, members: Members) -> Option<
         role_offset,
         occurrence_key,
         placement,
-        is_proven: matches!(repeated, Target::Occurrence(_)),
+        is_proven: matches!(repeated, Target::Occurrence(_)) && has_proven_path && !last_flag,
     })
 }

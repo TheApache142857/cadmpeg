@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component insert, derived instance, occurrence and copy-paste component features.
 
+use crate::layout::component_insert_prologue_end as prologue_end;
 use crate::layout::component_insert_unflagged_scope_381_prefix as unflagged;
 use crate::layout::local_component_occurrence_empty_attributes_prefix as empty_prefix;
 use crate::layout::local_component_occurrence_empty_attributes_sourced_prefix as empty_sourced_prefix;
@@ -22,12 +23,8 @@ pub const DERIVED_INSTANCE_RELATION_TYPE_GUID: &str = "2D6E13A1-BBEF-4FB3-9277-0
 /// Length of the `Component Insert` frame whose matrix has no identity flag.
 pub const UNFLAGGED_INSERT_FRAME_LENGTH: u64 = 381;
 
-/// Where a `Component Insert` scope stores its matrix: before the null GUID
-/// and the three zero bytes that end its prologue.
+/// Where a `Component Insert` scope stores its matrix.
 pub fn component_insert_matrix_offset(scope: &super::scope::DesignParameterScope) -> Option<u64> {
-    const MATRIX_LEN: u64 = 16 * 8;
-    const NULL_GUID_LEN: u64 = 4 + 2 * 36;
-    const ZEROS_LEN: u64 = 3;
     if scope.canonical_name_frame_length() == Some(UNFLAGGED_INSERT_FRAME_LENGTH) {
         return scope
             .byte_offset()
@@ -35,7 +32,7 @@ pub fn component_insert_matrix_offset(scope: &super::scope::DesignParameterScope
     }
     scope
         .reference_count_offset()
-        .checked_sub(MATRIX_LEN + NULL_GUID_LEN + ZEROS_LEN)
+        .checked_sub(u64_from_index(prologue_end::LEN))
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
