@@ -737,27 +737,41 @@ fn a_listed_sketch_of_a_folder_belongs_to_the_collection_of_the_folder() {
 }
 
 #[test]
-fn an_unnamed_container_needs_its_one_second_record() {
-    let (bytes, metadata) = listed_stream(&[]);
-    let entry = &metadata.secondary_records[0];
-    let at = |bulk_offset| crate::metastream::RecordIndexEntry {
-        entity_id: ENTITY_SUFFIX,
-        bulk_offset,
-    };
-    for second in [
-        vec![],
-        vec![at(entry.bulk_offset), at(entry.bulk_offset)],
-        vec![at(0)],
-        vec![at(cadmpeg_core::decode::u64_from_index(bytes.len()))],
+fn an_unnamed_container_needs_its_second_record() {
+    let (bytes, mut metadata) = listed_stream(&[]);
+    metadata.secondary_records.clear();
+    let (visibilities, losses) = decode_with_losses(&bytes, &metadata);
+    assert!(visibilities.is_empty());
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::SketchContainerUndecoded.kind()
+    );
+}
+
+#[test]
+fn a_collection_without_members_can_store_an_empty_property_block() {
+    for (version, members, given_up_records) in [
+        (3, [].as_slice(), 0),
+        (4, [].as_slice(), 0),
+        (3, [ENTITY_SUFFIX].as_slice(), 1),
+        (4, [ENTITY_SUFFIX].as_slice(), 1),
     ] {
-        let mut metadata = metadata.clone();
-        metadata.secondary_records = second;
-        let (visibilities, losses) = decode_with_losses(&bytes, &metadata);
-        assert!(visibilities.is_empty());
-        assert_eq!(losses.len(), 1, "{losses:?}");
+        let (mut bytes, metadata) =
+            collection_stream_version(300, &[(300, &[ENTITY_SUFFIX]), (301, members)], version);
+        let block = usize::try_from(metadata.records.last().unwrap().bulk_offset).unwrap()
+            + crate::layout::sketch_ordinal_collection_prefix::LEN;
+        let properties =
+            cadmpeg_f3d_native::bytes::property_block::PropertyBlock::read(&bytes, block).unwrap();
+        assert_eq!(properties.count(), 1);
+        let end = properties.end();
+        bytes.splice(block..end, [0]);
+        let (visibilities, _, given_up) = decode_with_given_up(&bytes, &metadata);
+        assert_eq!(visibilities.len(), 1);
         assert_eq!(
-            losses[0].code,
-            crate::loss::F3dLossCode::SketchContainerUndecoded.kind()
+            given_up.len(),
+            given_up_records,
+            "version {version}: {given_up:?}"
         );
     }
 }

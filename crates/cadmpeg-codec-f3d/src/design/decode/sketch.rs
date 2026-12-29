@@ -323,7 +323,7 @@ fn sketch_container_row(
     metadata: &crate::metastream::MetaStream,
     frame: &super::meta::TypedPrimaryFrame<'_>,
     offsets: &IndexedRecordOffsets,
-    second_records: &HashMap<u64, Option<u64>>,
+    second_records: &HashMap<u64, usize>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<SketchContainerRow>, CodecError> {
     frame.require_registration(
@@ -356,12 +356,7 @@ fn sketch_container_row(
         }
         offsets.next_offset(header_end)
     } else {
-        second_records
-            .get(&entity_suffix)
-            .copied()
-            .flatten()
-            .and_then(|at| usize::try_from(at).ok())
-            .filter(|&at| at > frame.start)
+        second_records.get(&entity_suffix).copied()
     };
     let Some(member_at) = member_at.filter(|&at| at + 11 <= frame.end) else {
         return Err(crate::design::text::malformed_design(format_args!(
@@ -450,12 +445,11 @@ fn decode_sketch_visibilities_with_frames(
             records.count()
         )));
     }
-    let second_records = unique_index(
-        metadata
-            .secondary_records
-            .iter()
-            .map(|record| (record.entity_id, record.bulk_offset)),
-    );
+    let second_records = primary_frames
+        .iter()
+        .filter(|frame| frame.member_end < frame.end)
+        .map(|frame| (frame.entity_id, frame.member_end))
+        .collect::<HashMap<_, _>>();
     let read = known.iter().map(|frame| {
         (
             frame.entity_id,
@@ -732,6 +726,12 @@ fn parse_sketch_folder(bytes: &[u8]) -> Option<SketchFolder> {
     })
 }
 
+/// Whether a sketch collection of `count` members stores this property block:
+/// a block with `crv_tag_id_idx`, or an empty block when it has no member.
+pub(super) fn is_collection_block(properties: &PropertyBlock<'_>, count: u32) -> bool {
+    properties.unsigned("crv_tag_id_idx").is_some() || (properties.count() == 0 && count == 0)
+}
+
 fn ordinal_collection_members(bytes: &[u8], version: u32) -> Option<(&[u8], usize)> {
     use crate::layout::sketch_geometry_ordinal_collection_reference as reference;
     use crate::layout::sketch_ordinal_collection_prefix as collection;
@@ -740,7 +740,6 @@ fn ordinal_collection_members(bytes: &[u8], version: u32) -> Option<(&[u8], usiz
         return None;
     }
     let properties = PropertyBlock::read(bytes, collection::LEN)?;
-    properties.unsigned("crv_tag_id_idx")?;
     let mut cursor = properties.end();
     match version {
         3 => {
@@ -751,6 +750,9 @@ fn ordinal_collection_members(bytes: &[u8], version: u32) -> Option<(&[u8], usiz
         _ => return None,
     }
     let count = View::u32_le_at(bytes, cursor)?;
+    if !is_collection_block(&properties, count) {
+        return None;
+    }
     cursor += 4;
     let mut first_end = 0;
     let typed = version == 3

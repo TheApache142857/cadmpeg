@@ -21,7 +21,7 @@ use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::bytes::take_reference;
 use cadmpeg_f3d_native::native::F3dNative;
 
-use super::sketch::SKETCH_CONTAINER_TYPE_GUID;
+use super::sketch::{is_collection_block, SKETCH_CONTAINER_TYPE_GUID};
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 
 const COLLECTION_GUID: &str = "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF";
@@ -76,14 +76,14 @@ fn parse_collection(
         return Err(invalid(view));
     }
     let properties = PropertyBlock::read(view.unread(), 0).ok_or_else(|| invalid(view))?;
-    if properties.unsigned("crv_tag_id_idx").is_none() {
-        return Err(invalid(view));
-    }
     view.req_take(properties.end())?;
     if version == 3 {
         view.req_take(legacy::LEN)?;
     }
     let declared = view.req_u32_le()?;
+    if !is_collection_block(&properties, declared) {
+        return Err(invalid(view));
+    }
     let count = view
         .counted(u64::from(declared), owner_ref::LEN)
         .ok_or_else(|| invalid(view))?;
